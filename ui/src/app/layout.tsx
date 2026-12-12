@@ -31,9 +31,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      /* Start in dark — the inline script below immediately corrects to the
+      /* Start in light — the inline script below immediately corrects to the
          stored preference before first paint, preventing flash of wrong theme. */
-      className={`h-full dark antialiased ${sans.variable} ${mono.variable}`}
+      className={`h-full light antialiased ${sans.variable} ${mono.variable}`}
       suppressHydrationWarning
     >
       <head>
@@ -41,7 +41,7 @@ export default function RootLayout({
             Reads localStorage and applies the correct class before React hydrates. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('valori-theme');var d=(!t||t==='system')?(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):t;document.documentElement.classList.remove('dark','light');document.documentElement.classList.add(d);document.documentElement.setAttribute('data-theme',d);}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('valori-theme');var d=!t?'light':(t==='system'?(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):t);document.documentElement.classList.remove('dark','light');document.documentElement.classList.add(d);document.documentElement.setAttribute('data-theme',d);}catch(e){}})();`,
           }}
         />
       </head>
