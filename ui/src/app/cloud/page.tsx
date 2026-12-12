@@ -64,27 +64,20 @@ export default async function DashboardPage() {
     const atProjectLimit = isFreePlan && freeProjectLimit != null && (activeProjectCount ?? 0) >= freeProjectLimit
 
     return (
-        <div className="min-h-screen p-4 sm:p-8 relative overflow-hidden">
-            <div className="absolute top-0 -left-1/4 w-1/2 h-1/2 bg-primary/10 rounded-full blur-3xl pointer-events-none" />
-            <div className="absolute bottom-0 -right-1/4 w-1/2 h-1/2 bg-emerald-500/10 rounded-full blur-3xl pointer-events-none" />
-
-            <div className="w-full max-w-4xl mx-auto relative z-10 space-y-6">
-                <div className="flex items-center justify-between flex-wrap gap-4">
-                    <div>
-                        <h1 className="text-2xl font-bold tracking-tight text-foreground">
-                            Welcome back, {name}
-                        </h1>
-                        <p className="text-sm text-muted-foreground mt-1">
-                            {org.name}
-                            <span className="mx-2 text-border">·</span>
-                            <span className="uppercase tracking-widest text-xs">{subscription?.plan ?? 'free'} plan</span>
-                        </p>
-                    </div>
-                    {/* Archived/Security/Team/API Keys now live in the sidebar
-                        (see components/layout/AppSidebar.tsx) — kept only the
-                        one action that belongs on this specific page. */}
-                    <CreateProjectDialog orgId={org.id} atLimit={atProjectLimit} />
+        <div className="container-page py-8 space-y-6">
+            <div className="flex items-center justify-between flex-wrap gap-4 border-b border-border pb-6">
+                <div>
+                    <h1 className="font-display text-2xl font-semibold tracking-tight text-foreground">
+                        Welcome back, {name}
+                    </h1>
+                    <p className="text-sm text-muted-foreground mt-1">
+                        {org.name}
+                        <span className="mx-2 text-border">·</span>
+                        <span className="uppercase tracking-widest text-xs font-mono">{subscription?.plan ?? 'free'} plan</span>
+                    </p>
                 </div>
+                <CreateProjectDialog orgId={org.id} atLimit={atProjectLimit} />
+            </div>
 
                 <CloudProjectsClient
                     projects={(projects ?? []).map(p => ({
@@ -99,7 +92,6 @@ export default async function DashboardPage() {
                     }))}
                     orgId={org.id}
                 />
-            </div>
         </div>
     )
 }

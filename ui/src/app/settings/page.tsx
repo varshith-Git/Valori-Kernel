@@ -56,7 +56,7 @@ function SectionTitle({ children }: { children: React.ReactNode }) {
 
 function Card({ children, className }: { children: React.ReactNode; className?: string }) {
   return (
-    <div className={cn("rounded-xl border border-border bg-card overflow-hidden", className)}>
+    <div className={cn("rounded-xl border border-border bg-surface shadow-[0_1px_2px_hsl(var(--shadow-color)/0.04)] overflow-hidden", className)}>
       {children}
     </div>
   );
@@ -74,7 +74,7 @@ function Row({
   border?: boolean;
 }) {
   return (
-    <div className={cn("flex items-center justify-between gap-6 px-5 py-4", border && "border-b border-border/50 last:border-0")}>
+    <div className={cn("flex items-center justify-between gap-6 px-5 py-4", border && "border-b border-border last:border-0")}>
       <div className="min-w-0">
         <p className="text-sm font-medium text-foreground">{label}</p>
         {description && <p className="text-xs text-muted-foreground mt-0.5">{description}</p>}
