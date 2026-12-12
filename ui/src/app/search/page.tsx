@@ -11,6 +11,8 @@ import type { EnrichedSearchHit } from "@valori/api-types";
 import type { ActivityEvent } from "@/app/api/activity/route";
 import { EVENT_COLORS } from "@/lib/event-types";
 import { PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { EmptyState } from "@/components/ui/empty-state";
 import { MetricCard } from "@/components/ui/metric-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -51,7 +53,7 @@ function TabBar({ active, onSelect, resultCount }: {
           className={cn(
             "px-4 py-2.5 text-sm font-medium transition-colors relative",
             active === t.id
-              ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-[var(--v-accent)]"
+              ? "text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-primary"
               : "text-muted-foreground hover:text-foreground"
           )}
         >
@@ -71,9 +73,10 @@ function ResultsTab({ results, stateHash, queriedAt }: {
 }) {
   if (results.length === 0) {
     return (
-      <div className="py-12 text-center text-sm text-muted-foreground">
-        No results matched the query.
-      </div>
+      <EmptyState
+        title="No matching results"
+        description="No vectors matched your query. Try adjusting k or your metadata filter."
+      />
     );
   }
   return (
@@ -90,19 +93,19 @@ function ResultsTab({ results, stateHash, queriedAt }: {
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {results.map((r, i) => (
-          <div key={r.id} className="rounded-xl border border-border bg-card/60 hover:bg-card px-4 py-3 flex flex-col gap-2 transition-colors relative group">
+          <Panel key={r.id} className="px-4 py-3 flex flex-col gap-2 hover:border-border-strong transition-colors relative group">
             <div className="flex items-center gap-2.5">
-              <span className="text-[10px] font-mono text-muted-foreground/60 w-5">{i + 1}</span>
-              <span className="font-mono text-xs font-semibold text-foreground">#{r.id}</span>
+              <span className="text-xs font-mono text-subtle w-5 tabular-nums">{i + 1}</span>
+              <span className="font-mono text-xs font-semibold text-foreground tabular-nums">#{r.id}</span>
               <StatusBadge tone="neutral">{`Score: ${r.score.toFixed(5)}`}</StatusBadge>
               {r.source && (
-                <span className="text-[10px] text-muted-foreground truncate max-w-[200px] font-mono" title={r.source}>
+                <span className="text-xs text-muted-foreground truncate max-w-[200px] font-mono" title={r.source}>
                   {r.source.split("/").pop()}
                 </span>
               )}
             </div>
             {r.text && (
-              <div className="relative pl-6 border-l-2 border-border/80 ml-5 group/text">
+              <div className="relative pl-6 border-l-2 border-border ml-5 group/text">
                 <p className="text-xs text-muted-foreground leading-relaxed pr-8">
                   {r.text}
                 </p>
@@ -111,7 +114,7 @@ function ResultsTab({ results, stateHash, queriedAt }: {
                 </div>
               </div>
             )}
-          </div>
+          </Panel>
         ))}
       </div>
     </div>
@@ -345,7 +348,7 @@ export default function SearchPage() {
   };
 
   return (
-    <div className="flex flex-col gap-5 w-full max-w-[1600px]">
+    <div className="container-page flex flex-col gap-6">
 
       {/* Page title */}
       <PageHeader
@@ -354,7 +357,7 @@ export default function SearchPage() {
       />
 
       {/* Query input card */}
-      <div className="rounded-xl border border-border bg-card p-5 flex flex-col gap-4">
+      <Panel className="p-5 flex flex-col gap-4">
         <div className="flex items-center justify-between">
           <p className="text-sm font-medium text-accent-foreground">
             Query vector{" "}
@@ -430,8 +433,8 @@ export default function SearchPage() {
                   className={cn(
                     "flex-1 rounded-lg border px-3 py-2 text-xs font-medium text-left transition-all",
                     consistency === opt.value
-                      ? "border-[var(--v-accent)] bg-[var(--v-accent-muted)] text-foreground"
-                      : "border-input bg-background text-muted-foreground hover:border-ring hover:text-card-foreground"
+                      ? "border-primary bg-accent text-foreground"
+                      : "border-input bg-background text-muted-foreground hover:border-border-strong hover:text-foreground"
                   )}
                 >
                   <span className="block">{opt.label}</span>
@@ -465,7 +468,6 @@ export default function SearchPage() {
           <Button
             onClick={run}
             disabled={isLoading || parsedNums.length === 0 || dimStatus === "mismatch"}
-            className="bg-[var(--v-accent)] text-white hover:opacity-90 disabled:opacity-40 transition-opacity"
             size="sm"
           >
             {isLoading ? "Searching…" : "Search"}
@@ -482,7 +484,7 @@ export default function SearchPage() {
             </span>
           )}
         </div>
-      </div>
+      </Panel>
 
       {/* Error */}
       {error && !isLoading && (
