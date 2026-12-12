@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import useSWR from "swr";
 import { CopyBtn } from "@/components/ui/copy-btn";
+import { StatusBadge } from "@/components/ui/status-badge";
 
 // -- Colour-code each event kind -----------------------------------------------
 function lineColor(line: string): string {
@@ -114,19 +115,19 @@ export default function LogsPage() {
   const allText = lines.join("\n");
 
   return (
-    <div className="flex flex-col bg-background text-accent-foreground overflow-hidden -mx-6 -my-6 h-[calc(100vh-3rem)]">
+    <div className="flex flex-col bg-background text-foreground overflow-hidden -mx-5 -my-6 md:-mx-8 h-[calc(100vh-3.5rem)]">
 
       {/* -- Top bar -- */}
-      <div className="flex-shrink-0 flex items-center gap-3 px-4 py-2.5 border-b border-border bg-background">
+      <div className="flex-shrink-0 flex items-center gap-3 px-4 py-2.5 border-b border-border bg-background flex-wrap">
         {/* Title */}
         <span className="font-mono text-sm font-semibold text-foreground">
           valori<span className="text-muted-foreground">:logs</span>
         </span>
 
-        <div className="w-px h-4 bg-accent" />
+        <div className="w-px h-4 bg-border" />
 
         {/* Event counter */}
-        <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+        <span className="font-mono text-xs text-muted-foreground tabular-nums">
           {lines.length}
           {lines.length !== rawLines.length && (
             <span className="text-muted-foreground"> / {rawLines.length}</span>
@@ -134,15 +135,15 @@ export default function LogsPage() {
           {" "}events
         </span>
 
-        {/* Status dot */}
+        {/* Status badge */}
         {error ? (
-          <span className="text-[10px] text-red-600 dark:text-red-400">
-            ● {notEnabled ? "event log not enabled (pass VALORI_EVENT_LOG_PATH)" : "backend unreachable"}
-          </span>
+          <StatusBadge tone="error">
+            {notEnabled ? "event log disabled" : "unreachable"}
+          </StatusBadge>
         ) : isLoading ? (
-          <span className="text-[10px] text-muted-foreground">loading…</span>
+          <StatusBadge tone="neutral" pulse>loading…</StatusBadge>
         ) : (
-          <span className="text-[10px] text-emerald-500">● connected</span>
+          <StatusBadge tone="success">connected</StatusBadge>
         )}
 
         <div className="flex-1" />

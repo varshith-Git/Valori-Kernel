@@ -13,8 +13,13 @@ import { useProof } from "@/lib/hooks/useProof";
 import { useHealth } from "@/lib/hooks/useHealth";
 import { ChevronRight, RefreshCw, Download, ChevronLeft } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { StatusBadge } from "@/components/ui/status-badge";
-import { Skeleton } from "@/components/ui/skeleton";
+import { StatusBadge, type StatusBadgeProps } from "@/components/ui/status-badge";
+import { Skeleton, TableSkeleton } from "@/components/ui/skeleton";
+import { PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { Button } from "@/components/ui/button";
 
 // -- Types ---------------------------------------------------------------------
 
@@ -72,11 +77,11 @@ function getProvenance(event: ParsedEvent): "API" | "Python SDK" | "Web UI" | "S
   return "System";
 }
 
-const PROVENANCE_BADGE: Record<string, string> = {
-  "API":        "bg-blue-500/10 text-blue-700 border-blue-500/25 dark:text-blue-400",
-  "Python SDK": "bg-indigo-500/10 text-indigo-700 border-indigo-500/25 dark:text-indigo-400",
-  "Web UI":     "bg-emerald-500/10 text-emerald-700 border-emerald-500/25 dark:text-emerald-400",
-  "System":     "bg-muted text-muted-foreground border-border",
+const PROVENANCE_TONE: Record<string, StatusBadgeProps["tone"]> = {
+  "API":        "info",
+  "Python SDK": "info",
+  "Web UI":     "success",
+  "System":     "neutral",
 };
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
@@ -174,56 +179,58 @@ function AuditPageInner() {
   }, {});
 
   return (
-    <div className="flex flex-col gap-0 w-full max-w-[1600px]">
-      {/* Header */}
-      <div className="flex items-start justify-between gap-4 mb-5">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-xl font-semibold text-foreground">Audit</h1>
+    <div className="container-page flex flex-col gap-0">
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-3">
+            <span>Audit</span>
             <StatusBadge tone={online ? "success" : "neutral"} pulse={online}>
               {online ? "Live" : "Offline"}
             </StatusBadge>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Every mutation, chained and verifiable — browse, verify, export, or share for third-party review.
-          </p>
+          </span>
+        }
+        subtitle="Every mutation, chained and verifiable — browse, verify, export, or share for third-party review."
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => exportJson(filtered)}
+              disabled={filtered.length === 0}
+              className="gap-1.5"
+            >
+              <Download size={13} />
+              Export JSON
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={loadEvents}
+              className="gap-1.5"
+            >
+              <RefreshCw size={13} />
+              Refresh
+            </Button>
+          </>
+        }
+      >
+        <div className="flex border-t border-border gap-0 pt-1">
+          {TABS.map((t) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={cn(
+                "px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px",
+                activeTab === t
+                  ? "border-primary text-foreground"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              )}
+            >
+              {TAB_LABELS[t]}
+            </button>
+          ))}
         </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            onClick={() => exportJson(filtered)}
-            disabled={filtered.length === 0}
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-input transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Download size={13} />
-            Export JSON
-          </button>
-          <button
-            onClick={loadEvents}
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-input transition-colors"
-          >
-            <RefreshCw size={13} />
-            Refresh
-          </button>
-        </div>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex border-b border-border gap-0 mb-5">
-        {TABS.map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={cn(
-              "px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px",
-              activeTab === t
-                ? "border-[var(--v-accent)] text-foreground"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            )}
-          >
-            {TAB_LABELS[t]}
-          </button>
-        ))}
-      </div>
+      </PageHeader>
 
       {activeTab === "trail" && (
         <TrailTab
@@ -318,27 +325,28 @@ cargo run -p valori-node`}
 
       {/* Table */}
       {loading ? (
-        <div className="flex flex-col gap-px">
-          <Skeleton className="h-10 rounded-t-lg" />
-          {[1, 2, 3, 4, 5].map((i) => <Skeleton key={i} className="h-14 bg-card border border-border rounded-none" />)}
-        </div>
+        <TableSkeleton rows={5} columns={5} />
       ) : error ? (
-        <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+        <ErrorState error={error} />
       ) : filtered.length === 0 ? (
-        <div className="text-center py-16 text-muted-foreground text-sm">No events match the current filter.</div>
+        <EmptyState title="No events match the current filter" description="Try selecting another event type filter above." />
       ) : (
         <>
-          <div className="rounded-xl border border-border overflow-hidden">
-            {/* Table header */}
-            <div className="grid grid-cols-[5rem_8rem_1fr_9rem_9rem_2.5rem] bg-muted/60 border-b border-border px-4 py-2.5">
-              {["EVENT", "TYPE", "DETAILS", "TIME ↓", "PROVENANCE", ""].map((h, i) => (
-                <span key={i} className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">{h}</span>
-              ))}
+          <Panel className="overflow-hidden">
+            <div className="overflow-x-auto">
+              <div className="min-w-[680px]">
+                {/* Table header */}
+                <div className="grid grid-cols-[5rem_8rem_1fr_9rem_9rem_2.5rem] bg-raised border-b border-border px-4 py-2.5">
+                  {["EVENT", "TYPE", "DETAILS", "TIME ↓", "PROVENANCE", ""].map((h, i) => (
+                    <span key={i} className="text-xs font-medium text-muted-foreground">{h}</span>
+                  ))}
+                </div>
+                <div className="divide-y divide-border">
+                  {paginated.map((e, i) => <EventRow key={pageStart + i} event={e} />)}
+                </div>
+              </div>
             </div>
-            <div className="divide-y divide-border">
-              {paginated.map((e, i) => <EventRow key={pageStart + i} event={e} />)}
-            </div>
-          </div>
+          </Panel>
           <Pagination
             page={page}
             totalPages={totalPages}
@@ -406,9 +414,9 @@ function EventRow({ event }: { event: ParsedEvent }) {
         </span>
         <span className="text-xs text-muted-foreground font-mono">{event.time ?? "—"}</span>
         <span>
-          <span className={cn("inline-flex items-center rounded border px-1.5 py-0.5 text-[11px] font-medium", PROVENANCE_BADGE[provenance])}>
+          <StatusBadge tone={PROVENANCE_TONE[provenance] ?? "neutral"}>
             {provenance}
-          </span>
+          </StatusBadge>
         </span>
         <span className="flex justify-end">
           <ChevronRight size={14} className={cn("text-muted-foreground transition-transform", expanded && "rotate-90")} />
