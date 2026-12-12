@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import { Logo, ValoriMark } from "@/components/brand/logo";
 import { useState, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { useCluster } from "@/lib/hooks/useCluster";
@@ -20,7 +20,6 @@ import {
   Network,
   ChevronRight,
   PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Settings,
   Layers,
@@ -304,42 +303,45 @@ export function Sidebar({
     <div className="flex h-full min-h-0 flex-col">
       {/* Brand + collapse/close toggle */}
       <div className={cn("flex h-14 shrink-0 items-center px-3", isCollapsed ? "justify-center" : "justify-between")}>
-        <Link href="/" className={cn("flex items-center gap-2 rounded-md p-1", isCollapsed && "hidden")}>
-          <Image
-            src="/logo.png"
-            alt="Valori"
-            width={22}
-            height={22}
-            className="dark:invert"
-            style={{ height: "auto" }}
-          />
-          <span className="font-mono text-sm font-semibold tracking-tight text-foreground">valori</span>
-        </Link>
-        {isMobile ? (
-          <button
-            type="button"
-            onClick={() => onMobileOpenChange?.(false)}
-            aria-label="Close navigation"
-            className="grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
-          >
-            <X className="size-4" aria-hidden />
-          </button>
-        ) : (
-          <SidebarTip label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} shortcut="⌘B" show>
+        {isCollapsed && !isMobile ? (
+          <SidebarTip label="Expand sidebar" shortcut="⌘B" show>
             <button
               type="button"
               onClick={toggleCollapse}
-              aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-              aria-expanded={!isCollapsed}
-              className="grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+              aria-label="Expand sidebar"
+              className="group grid size-9 place-items-center rounded-lg text-foreground transition-colors hover:bg-sidebar-accent"
             >
-              {isCollapsed ? (
-                <PanelLeftOpen className="size-[1.125rem]" aria-hidden />
-              ) : (
-                <PanelLeftClose className="size-[1.125rem]" aria-hidden />
-              )}
+              <ValoriMark className="size-5" animated />
             </button>
           </SidebarTip>
+        ) : (
+          <>
+            <Link href="/" className="rounded-md p-1">
+              <Logo />
+            </Link>
+            {isMobile ? (
+              <button
+                type="button"
+                onClick={() => onMobileOpenChange?.(false)}
+                aria-label="Close navigation"
+                className="grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+              >
+                <X className="size-4" aria-hidden />
+              </button>
+            ) : (
+              <SidebarTip label="Collapse sidebar" shortcut="⌘B" show>
+                <button
+                  type="button"
+                  onClick={toggleCollapse}
+                  aria-label="Collapse sidebar"
+                  aria-expanded={!isCollapsed}
+                  className="grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                >
+                  <PanelLeftClose className="size-[1.125rem]" aria-hidden />
+                </button>
+              </SidebarTip>
+            )}
+          </>
         )}
       </div>
 

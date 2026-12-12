@@ -68,7 +68,7 @@ export function GettingStarted({ projects, recordCount, onCreateProject }: Props
   if (flags.dismissed || allDone) return null;
 
   return (
-    <div className="animate-fade-up rounded-xl border border-border bg-card p-5" style={{ animationDelay: "40ms" }}>
+    <div className="rounded-xl border border-border bg-surface p-5 shadow-[0_1px_2px_hsl(var(--shadow-color)/0.04)]">
       <div className="flex items-start justify-between mb-4">
         <div>
           <h2 className="text-base font-semibold text-foreground">Let&apos;s get started</h2>
@@ -86,9 +86,9 @@ export function GettingStarted({ projects, recordCount, onCreateProject }: Props
       </div>
 
       {/* Progress bar */}
-      <div className="h-1 rounded-full bg-accent mb-5 overflow-hidden">
+      <div className="h-1 rounded-full bg-muted mb-5 overflow-hidden">
         <div
-          className="h-full rounded-full bg-[var(--v-accent)] transition-all duration-500"
+          className="h-full rounded-full bg-primary transition-all duration-300 ease-out"
           style={{ width: `${(doneCount / steps.length) * 100}%` }}
         />
       </div>

@@ -198,16 +198,12 @@ function OverviewCard({ projects }: { projects: ManifestProject[] }) {
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        {(stats as { label: string; value: string; accent?: boolean; glow?: boolean }[]).map((s, i) => (
+        {(stats as { label: string; value: string; accent?: boolean; glow?: boolean }[]).map((s) => (
           <MetricCard
             key={s.label}
             label={s.label}
             value={s.value}
-            className={cn(
-              "animate-stat-pop",
-              s.glow && "animate-chain-glow"
-            )}
-            style={{ animationDelay: `${i * 40}ms`, animationFillMode: "both" }}
+            className={s.glow ? "animate-chain-glow" : undefined}
           />
         ))}
       </div>
@@ -798,22 +794,17 @@ export default function HomePage() {
         />
 
         {/* ── Overview ── */}
-        <div className="animate-fade-up" style={{ animationDelay: "60ms" }}>
-          <OverviewCard projects={projects} />
-        </div>
+        <OverviewCard projects={projects} />
 
         {/* ── Two-column: Recent Activity + Projects ── */}
         {isLoading ? (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {[0, 1].map(i => (
-              <Skeleton key={i} className="h-64 rounded-xl bg-accent/60" style={{ animationDelay: `${i * 80}ms` }} />
+              <Skeleton key={i} className="h-64 rounded-xl" />
             ))}
           </div>
         ) : (
-          <div
-            className="animate-fade-up grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-4"
-            style={{ animationDelay: "120ms" }}
-          >
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-4">
             <RecentActivityPanel />
             <ProjectsPanel
               projects={orderedProjects}
@@ -831,9 +822,7 @@ export default function HomePage() {
         )}
 
         {/* ── Quick actions ── */}
-        <div className="animate-fade-up" style={{ animationDelay: "180ms" }}>
-          <QuickActions onCreateProject={() => setPickerOpen(true)} />
-        </div>
+        <QuickActions onCreateProject={() => setPickerOpen(true)} />
 
       </div>
 
