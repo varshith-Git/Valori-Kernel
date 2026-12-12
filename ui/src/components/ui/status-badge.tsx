@@ -1,22 +1,16 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import type { ReactNode } from "react";
+
 import { cn } from "@/lib/utils";
 
-/**
- * Semantic status pill (success/warning/error/info/neutral), each with a
- * matching dot. Replaces the hand-rolled `<span className="rounded-full
- * border ...">` pattern that had drifted into a slightly different shape on
- * every page (project status, connection state, receipt verified, etc.) —
- * one canonical status indicator, used everywhere a status is shown.
- */
-const dotVariants = cva("inline-block h-1.5 w-1.5 shrink-0 rounded-full", {
+const dotVariants = cva("inline-block size-2 shrink-0 rounded-full", {
   variants: {
     tone: {
-      success: "bg-emerald-500",
-      warning: "bg-amber-500",
-      error: "bg-red-500",
-      info: "bg-[var(--v-accent)]",
-      neutral: "bg-muted-foreground",
+      success: "bg-success",
+      warning: "bg-warning",
+      error: "bg-danger",
+      info: "bg-signal",
+      neutral: "bg-subtle",
     },
   },
   defaultVariants: { tone: "neutral" },
@@ -27,20 +21,28 @@ const pillVariants = cva(
   {
     variants: {
       tone: {
-        success: "border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
-        warning: "border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-        error: "border-red-500/20 bg-red-500/10 text-red-600 dark:text-red-400",
-        info: "border-[var(--v-accent)]/20 bg-[var(--v-accent-muted)] text-[var(--v-accent)]",
-        neutral: "border-border bg-muted/60 text-muted-foreground",
+        success: "border-success/25 bg-success-soft text-success",
+        warning: "border-warning/25 bg-warning-soft text-warning",
+        error: "border-danger/25 bg-danger-soft text-danger",
+        info: "border-signal/25 bg-signal-soft text-signal-ink",
+        neutral: "border-border bg-raised text-muted-foreground",
       },
     },
     defaultVariants: { tone: "neutral" },
-  }
+  },
 );
+
+export function StatusDot({
+  tone,
+  pulse,
+  className,
+}: VariantProps<typeof dotVariants> & { pulse?: boolean; className?: string }) {
+  return <span className={cn(dotVariants({ tone }), pulse && "animate-pulse", className)} aria-hidden />;
+}
 
 export interface StatusBadgeProps extends VariantProps<typeof pillVariants> {
   children: ReactNode;
-  /** Pulse the dot — for a transient state like "starting" or "connecting". */
+  /** Pulse the dot — for transient states like "starting" or "connecting". */
   pulse?: boolean;
   className?: string;
 }
@@ -48,7 +50,7 @@ export interface StatusBadgeProps extends VariantProps<typeof pillVariants> {
 export function StatusBadge({ tone, pulse, children, className }: StatusBadgeProps) {
   return (
     <span className={cn(pillVariants({ tone }), className)}>
-      <span className={cn(dotVariants({ tone }), pulse && "animate-pulse")} />
+      <StatusDot tone={tone} pulse={pulse} />
       {children}
     </span>
   );

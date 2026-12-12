@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, useRef, useEffect, useCallback } from "react";
+import { PageHeader } from "@/components/ui/page-header";
 
 // ── Data ─────────────────────────────────────────────────────────────────────
 
@@ -562,20 +563,12 @@ export default function HelpPage() {
     : null;
 
   return (
-    <div className="flex flex-col gap-5 w-full max-w-[1400px] py-1">
-
-      {/* ── Header ─────────────────────────────────────────────────────── */}
-      <div className="flex items-center justify-between gap-4 flex-wrap">
-        <div>
-          <h1 className="text-lg font-bold text-foreground tracking-tight">Feature Guide</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            What to use, when, and why.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <SearchBar value={search} onChange={setSearch} />
-        </div>
-      </div>
+    <div className="container-page flex flex-col gap-6">
+      <PageHeader
+        title="Feature Guide"
+        subtitle="What to use, when, and why."
+        actions={<SearchBar value={search} onChange={setSearch} />}
+      />
 
       {/* ── Mobile category pills ───────────────────────────────────────── */}
       {!search && (
