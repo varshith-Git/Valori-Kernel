@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
+import { CommandPalette } from "@/components/layout/CommandPalette";
 import { Toaster } from "@/components/ui/toaster";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { SettingsModal } from "@/components/settings/SettingsModal";
 import Welcome from "@/components/onboarding/Welcome";
 import { SignInGate } from "@/components/onboarding/SignInGate";
@@ -71,6 +73,8 @@ export function AppShellGate({ children }: { children: React.ReactNode }) {
   const [showWelcome, setShowWelcome] = useState(false);
   const [showSignIn, setShowSignIn] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const restoredRef = useRef(false);
@@ -226,7 +230,11 @@ export function AppShellGate({ children }: { children: React.ReactNode }) {
   useEffect(() => { // eslint-disable-line react-hooks/rules-of-hooks
     function onKey(e: KeyboardEvent) {
       if (!e.metaKey && !e.ctrlKey) return;
-      switch (e.key) {
+      switch (e.key.toLowerCase()) {
+        case "k":
+          e.preventDefault();
+          setPaletteOpen((o) => !o);
+          break;
         case ",":
           e.preventDefault();
           setSettingsOpen(true);
@@ -247,6 +255,13 @@ export function AppShellGate({ children }: { children: React.ReactNode }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [router]);
+
+  // Close mobile drawer on route change.
+  const [lastPath, setLastPath] = useState(pathname);
+  if (pathname !== lastPath) {
+    setLastPath(pathname);
+    setMobileOpen(false);
+  }
 
   if (!ready) return null;
 
@@ -298,13 +313,23 @@ export function AppShellGate({ children }: { children: React.ReactNode }) {
 
   return (
     <LocalStudioProvider>
-      <Sidebar />
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <TopBar />
-        <main className="flex-1 overflow-auto px-7 py-7">{children}</main>
-      </div>
-      <Toaster />
-      <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <TooltipProvider>
+        <Sidebar
+          onOpenPalette={() => setPaletteOpen(true)}
+          mobileOpen={mobileOpen}
+          onMobileOpenChange={setMobileOpen}
+        />
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-band">
+          <TopBar
+            onMobileMenu={() => setMobileOpen(true)}
+            onOpenPalette={() => setPaletteOpen(true)}
+          />
+          <main className="flex-1 overflow-y-auto px-5 py-6 md:px-8">{children}</main>
+        </div>
+        <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+        <Toaster />
+        <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      </TooltipProvider>
     </LocalStudioProvider>
   );
 }
