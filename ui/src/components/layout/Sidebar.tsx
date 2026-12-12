@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
+import { Logo, ValoriMark } from "@/components/brand/logo";
 import { useState, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
 import { useCluster } from "@/lib/hooks/useCluster";
@@ -11,6 +11,7 @@ import { useHealth } from "@/lib/hooks/useHealth";
 import { CreateProjectDialog } from "@/components/projects/CreateProjectDialog";
 import { ProjectModePicker } from "@/components/projects/ProjectModePicker";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { getPreference, nativeAvailable } from "@/lib/native";
 import { SettingsPopover, type PopoverPos } from "@/components/layout/SettingsPopover";
 import { PROJECT_FEATURE_NAV } from "@valori/studio";
@@ -18,7 +19,7 @@ import {
   ShieldCheck,
   Network,
   ChevronRight,
-  ChevronLeft,
+  PanelLeftClose,
   Plus,
   Settings,
   Layers,
@@ -32,9 +33,8 @@ import {
   BarChart2,
   SquareTerminal,
   Cloud,
+  X,
 } from "lucide-react";
-
-/* --- Helpers -------------------------------------------------------- */
 
 type NavItem = {
   href: string;
@@ -42,17 +42,31 @@ type NavItem = {
   Icon: React.ComponentType<{ size?: number; className?: string }>;
 };
 
-// Labels for the 5 sidebar entries that correspond 1:1 with a shared
-// project feature come from @valori/studio's PROJECT_FEATURE_NAV — one
-// source of truth for the label text, shared with every other host.
-// hrefs/icons/order/visibility stay entirely Sidebar's own (see the
-// runtime-abstraction design doc: PROJECT_FEATURE_NAV describes features,
-// never routes). "Workspace"/"Audit Trail"/"Launch" have no shared-feature
-// equivalent and keep their own literal labels; "graph"/"tools"/
-// "snapshots"/"overview" have no standalone Local route today and are
-// intentionally not added here.
 function featureLabel(key: string, fallback: string): string {
   return PROJECT_FEATURE_NAV.find((f) => f.key === key)?.label ?? fallback;
+}
+
+function SidebarTip({
+  label,
+  shortcut,
+  show,
+  children,
+}: {
+  label: string;
+  shortcut?: string;
+  show: boolean;
+  children: React.ReactElement;
+}) {
+  if (!show) return children;
+  return (
+    <Tooltip>
+      <TooltipTrigger render={children} />
+      <TooltipContent side="right" sideOffset={10}>
+        {label}
+        {shortcut ? <span className="ml-1.5 opacity-60">{shortcut}</span> : null}
+      </TooltipContent>
+    </Tooltip>
+  );
 }
 
 function NavLink({
@@ -65,30 +79,31 @@ function NavLink({
   collapsed: boolean;
 }) {
   return (
-    <Link
-      href={item.href}
-      title={collapsed ? item.label : undefined}
-      aria-label={collapsed ? item.label : undefined}
-      className={cn(
-        "flex items-center rounded-lg text-sm font-medium transition-all duration-150",
-        collapsed
-          ? "h-9 w-9 mx-auto justify-center"
-          : "gap-2.5 px-2.5 py-2",
-        active
-          ? "bg-[var(--v-accent-muted)] text-foreground [box-shadow:inset_2px_0_0_var(--v-accent)]"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-      )}
-    >
-      <item.Icon
-        size={15}
-        className={active ? "text-[var(--v-accent)]" : "text-muted-foreground"}
-      />
-      {!collapsed && item.label}
-    </Link>
+    <SidebarTip label={item.label} show={collapsed}>
+      <Link
+        href={item.href}
+        aria-current={active ? "page" : undefined}
+        aria-label={collapsed ? item.label : undefined}
+        className={cn(
+          "relative flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[0.875rem] transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          collapsed && "justify-center px-0",
+          active
+            ? "bg-sidebar-accent font-medium text-foreground"
+            : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+        )}
+      >
+        {active ? (
+          <span aria-hidden className="absolute top-2 bottom-2 left-0 w-[3px] rounded-full bg-primary" />
+        ) : null}
+        <item.Icon
+          size={16}
+          className={cn("shrink-0", active ? "text-primary" : "text-muted-foreground")}
+        />
+        {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+      </Link>
+    </SidebarTip>
   );
 }
-
-/* --- Status footer -------------------------------------------------- */
 
 function StatusFooter({
   collapsed,
@@ -105,18 +120,18 @@ function StatusFooter({
   const { isStandalone, isLeader, members, nodeId } = useCluster();
 
   const dotColor =
-    !online               ? "bg-red-400 animate-pulse" :
-    status === "ok"       ? "bg-emerald-500 dark:bg-emerald-400" :
-    status === "degraded" ? "bg-amber-500 dark:bg-amber-400" :
-                            "bg-red-500 dark:bg-red-400 animate-pulse";
+    !online               ? "bg-danger animate-pulse" :
+    status === "ok"       ? "bg-success" :
+    status === "degraded" ? "bg-warning" :
+                            "bg-danger animate-pulse";
 
   const textColor =
-    !online               ? "text-red-600 dark:text-red-400" :
-    status === "ok"       ? "text-emerald-600 dark:text-emerald-400" :
-    status === "degraded" ? "text-amber-600 dark:text-amber-400" :
-                            "text-red-600 dark:text-red-400";
+    !online               ? "text-danger" :
+    status === "ok"       ? "text-success" :
+    status === "degraded" ? "text-warning" :
+                            "text-danger";
 
-  const mode     = isStandalone ? "Standalone" : "Cluster";
+  const mode = isStandalone ? "Standalone" : "Cluster";
   const ModeIcon = isStandalone ? Server : Radio;
 
   const statusLabel = !online
@@ -134,40 +149,41 @@ function StatusFooter({
   }
 
   return (
-    <div className="border-t border-sidebar-border p-3 flex flex-col gap-2">
+    <div className="shrink-0 border-t border-sidebar-border p-3 flex flex-col gap-2">
       <SettingsPopover open={settingsOpen} onClose={handleSettingsToggle} pos={popoverPos} />
 
       {collapsed ? (
-        /* Collapsed: just a status dot + gear icon */
         <div className="flex flex-col items-center gap-2">
-          <span className={`h-2 w-2 rounded-full shrink-0 ${dotColor}`} title={statusLabel} />
-          <button
-            ref={settingsBtnRef}
-            onClick={handleSettingsToggle}
-            aria-label="Settings"
-            title="Settings"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent/70 hover:text-foreground transition-colors"
-          >
-            <Settings size={15} aria-hidden />
-          </button>
+          <SidebarTip label={`${mode}: ${statusLabel}`} show>
+            <span className={cn("size-2 rounded-full shrink-0", dotColor)} aria-label={statusLabel} />
+          </SidebarTip>
+          <SidebarTip label="Settings" shortcut="⌘," show>
+            <button
+              ref={settingsBtnRef}
+              onClick={handleSettingsToggle}
+              aria-label="Settings"
+              className="grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+            >
+              <Settings className="size-4" aria-hidden />
+            </button>
+          </SidebarTip>
         </div>
       ) : (
-        /* Expanded: mode card + settings button */
         <>
-          <div className="rounded-lg bg-card border border-border px-3 py-2.5 flex items-center gap-2.5">
-            <ModeIcon size={14} className="shrink-0 text-muted-foreground" />
+          <div className="rounded-lg border border-border bg-surface px-3 py-2 flex items-center gap-2.5">
+            <ModeIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
             <div className="flex-1 min-w-0">
               <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-xs font-semibold text-card-foreground">{mode}</span>
+                <span className="text-xs font-semibold text-foreground">{mode}</span>
                 {!isStandalone && members.length > 0 && (
-                  <span className="text-[10px] text-muted-foreground tabular-nums">
-                    node-{nodeId} · {members.length} nodes
+                  <span className="font-mono text-[0.6875rem] text-muted-foreground tabular-nums">
+                    node-{nodeId} · {members.length}
                   </span>
                 )}
               </div>
               <div className="flex items-center gap-1.5 mt-0.5">
-                <span className={`h-2 w-2 rounded-full shrink-0 ${dotColor}`} />
-                <span className={`text-[10px] ${textColor}`}>{statusLabel}</span>
+                <span className={cn("size-1.5 rounded-full shrink-0", dotColor)} />
+                <span className={cn("text-xs", textColor)}>{statusLabel}</span>
               </div>
             </div>
           </div>
@@ -175,10 +191,10 @@ function StatusFooter({
           <button
             ref={settingsBtnRef}
             onClick={handleSettingsToggle}
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors w-full"
+            className="flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[0.875rem] text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground transition-colors w-full"
           >
-            <Settings size={15} aria-hidden className="text-muted-foreground" />
-            Settings
+            <Settings className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span>Settings</span>
           </button>
         </>
       )}
@@ -186,9 +202,15 @@ function StatusFooter({
   );
 }
 
-/* --- Sidebar -------------------------------------------------------- */
-
-export function Sidebar() {
+export function Sidebar({
+  onOpenPalette,
+  mobileOpen = false,
+  onMobileOpenChange,
+}: {
+  onOpenPalette?: () => void;
+  mobileOpen?: boolean;
+  onMobileOpenChange?: (open: boolean) => void;
+}) {
   const path = usePathname();
   const router = useRouter();
 
@@ -210,31 +232,21 @@ export function Sidebar() {
   // ⌘B / Ctrl+B — collapse/expand
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "b") {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "b") {
         e.preventDefault();
         toggleCollapse();
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [collapsed]);
-
-  // ⌘K / Ctrl+K → search
-  useEffect(() => {
-    function onKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        router.push("/search");
-      }
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [router]);
 
   // Native app-menu "New Project" (⌘N) fires a custom DOM event.
   useEffect(() => {
-    function onNativeNew() { setPickerOpen(true); }
+    function onNativeNew() {
+      setPickerOpen(true);
+    }
     window.addEventListener("valori:new-project", onNativeNew);
     return () => window.removeEventListener("valori:new-project", onNativeNew);
   }, []);
@@ -251,10 +263,6 @@ export function Sidebar() {
     }
   }, []);
 
-  // Cloud projects — shown alongside local ones so there's one place to see
-  // "everything", even though they're served by an entirely separate /cloud
-  // route tree under the hood (see ProjectModePicker/CLAUDE.md notes on why
-  // local and cloud aren't a single unified data layer).
   const [cloudProjects, setCloudProjects] = useState<{ id: string; name: string; status: string }[]>([]);
   useEffect(() => {
     if (!process.env.NEXT_PUBLIC_SUPABASE_URL) return;
@@ -281,142 +289,173 @@ export function Sidebar() {
     })();
   }, []);
 
-  const isActive = (href: string) =>
-    path === href || (href !== "/" && path.startsWith(href + "/"));
+  const isActive = (href: string) => path === href || (href !== "/" && path.startsWith(href + "/"));
 
-  return (
-    <>
-      <aside
-        className={cn(
-          "flex h-screen flex-col border-r border-sidebar-border bg-sidebar flex-shrink-0 transition-[width] duration-200 overflow-hidden",
-          collapsed ? "w-[52px]" : "w-56"
-        )}
-        aria-label="Valori application navigation sidebar"
-      >
+  const triggerPalette = () => {
+    if (onOpenPalette) {
+      onOpenPalette();
+    } else {
+      router.push("/search");
+    }
+  };
 
-        {/* Logo + collapse toggle — h-11 matches the TopBar height exactly */}
-        <div className={cn("h-11 shrink-0 border-b border-sidebar-border flex items-center", collapsed ? "px-1.5 justify-center" : "px-4 justify-between")}>
-          {collapsed ? (
+  const renderSidebarBody = (isCollapsed: boolean, isMobile = false) => (
+    <div className="flex h-full min-h-0 flex-col">
+      {/* Brand + collapse/close toggle */}
+      <div className={cn("flex h-14 shrink-0 items-center px-3", isCollapsed ? "justify-center" : "justify-between")}>
+        {isCollapsed && !isMobile ? (
+          <SidebarTip label="Expand sidebar" shortcut="⌘B" show>
             <button
+              type="button"
               onClick={toggleCollapse}
-              title="Expand sidebar (⌘B)"
               aria-label="Expand sidebar"
-              className="flex items-center justify-center rounded-lg hover:bg-accent/60 transition-colors p-1"
+              className="group grid size-9 place-items-center rounded-lg text-foreground transition-colors hover:bg-sidebar-accent"
             >
-              <Image
-                src="/logo.png"
-                alt="Valori"
-                width={22}
-                height={22}
-                className="dark:invert"
-                style={{ height: 'auto' }}
-              />
+              <ValoriMark className="size-5" animated />
             </button>
-          ) : (
-            <>
-              <Link href="/" className="flex items-center gap-2">
-                <Image
-                  src="/logo.png"
-                  alt="Valori"
-                  width={24}
-                  height={24}
-                  className="dark:invert"
-                  style={{ height: 'auto' }}
-                />
-                <div className="flex items-baseline gap-1">
-                  <span className="font-mono text-sm font-bold tracking-tight text-foreground">valori</span>
-                  <span className="font-mono text-[10px] text-muted-foreground">kernel</span>
-                </div>
-              </Link>
+          </SidebarTip>
+        ) : (
+          <>
+            <Link href="/" className="rounded-md p-1">
+              <Logo />
+            </Link>
+            {isMobile ? (
               <button
-                onClick={toggleCollapse}
-                title="Collapse sidebar (⌘B)"
-                aria-label="Collapse sidebar"
-                className="flex h-6 w-6 items-center justify-center rounded-md border border-border/60 text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors"
+                type="button"
+                onClick={() => onMobileOpenChange?.(false)}
+                aria-label="Close navigation"
+                className="grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
               >
-                <ChevronLeft size={12} aria-hidden />
+                <X className="size-4" aria-hidden />
               </button>
-            </>
+            ) : (
+              <SidebarTip label="Collapse sidebar" shortcut="⌘B" show>
+                <button
+                  type="button"
+                  onClick={toggleCollapse}
+                  aria-label="Collapse sidebar"
+                  aria-expanded={!isCollapsed}
+                  className="grid size-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+                >
+                  <PanelLeftClose className="size-[1.125rem]" aria-hidden />
+                </button>
+              </SidebarTip>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Search / Command palette trigger */}
+      <div className={cn("shrink-0 px-3 pb-3", isCollapsed && "px-2")}>
+        <SidebarTip label="Search & jump" shortcut="⌘K" show={isCollapsed}>
+          <button
+            type="button"
+            onClick={() => {
+              if (isMobile) onMobileOpenChange?.(false);
+              triggerPalette();
+            }}
+            aria-label="Search and jump to"
+            className={cn(
+              "flex h-9 w-full items-center gap-2 rounded-lg border border-border bg-background text-[0.8125rem] text-muted-foreground transition-colors hover:border-hairline-strong hover:text-foreground",
+              isCollapsed ? "justify-center px-0" : "px-2.5",
+            )}
+          >
+            <Search className="size-4 shrink-0" aria-hidden />
+            {!isCollapsed ? (
+              <>
+                <span>Search</span>
+                <kbd className="ml-auto inline-flex h-5 items-center rounded border border-border bg-raised px-1.5 font-mono text-[0.6875rem] leading-none">
+                  ⌘K
+                </kbd>
+              </>
+            ) : null}
+          </button>
+        </SidebarTip>
+      </div>
+
+      {/* Scrollable nav */}
+      <nav aria-label="Primary" className="no-scrollbar min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+        <div className="space-y-0.5">
+          <NavLink item={{ href: "/", label: "Workspace", Icon: Home }} active={path === "/"} collapsed={isCollapsed} />
+          {!isStandalone && (
+            <NavLink
+              item={{ href: "/cluster", label: featureLabel("cluster", "Cluster"), Icon: Network }}
+              active={isActive("/cluster")}
+              collapsed={isCollapsed}
+            />
           )}
+          <NavLink
+            item={{ href: "/operations", label: featureLabel("operations", "Operations"), Icon: Activity }}
+            active={isActive("/operations")}
+            collapsed={isCollapsed}
+          />
+          <NavLink
+            item={{ href: "/metrics", label: featureLabel("metrics", "Metrics"), Icon: BarChart2 }}
+            active={isActive("/metrics")}
+            collapsed={isCollapsed}
+          />
+          <NavLink
+            item={{ href: "/proof", label: featureLabel("proof", "Proof"), Icon: ShieldCheck }}
+            active={isActive("/proof")}
+            collapsed={isCollapsed}
+          />
+          <NavLink item={{ href: "/audit", label: "Audit Trail", Icon: ScrollText }} active={isActive("/audit")} collapsed={isCollapsed} />
+          <NavLink item={{ href: "/launch", label: "Launch", Icon: Rocket }} active={isActive("/launch")} collapsed={isCollapsed} />
+          <NavLink
+            item={{ href: "/playground", label: featureLabel("playground", "Playground"), Icon: SquareTerminal }}
+            active={isActive("/playground")}
+            collapsed={isCollapsed}
+          />
         </div>
 
-        {/* Scrollable nav */}
-        <div className={cn("flex-1 overflow-y-auto pb-2", collapsed ? "px-1" : "px-2")}>
-
-          {/* Top nav */}
-          <nav className="flex flex-col gap-0.5 pt-2">
-            <NavLink item={{ href: "/", label: "Workspace", Icon: Home }} active={path === "/"} collapsed={collapsed} />
-            {!isStandalone && (
-              <NavLink item={{ href: "/cluster", label: featureLabel("cluster", "Cluster"), Icon: Network }} active={isActive("/cluster")} collapsed={collapsed} />
-            )}
-            <NavLink item={{ href: "/operations", label: featureLabel("operations", "Operations"), Icon: Activity }} active={isActive("/operations")} collapsed={collapsed} />
-            <NavLink item={{ href: "/metrics",    label: featureLabel("metrics", "Metrics"),    Icon: BarChart2 }} active={isActive("/metrics")} collapsed={collapsed} />
-            <NavLink item={{ href: "/proof",      label: featureLabel("proof", "Proof"),      Icon: ShieldCheck }} active={isActive("/proof")} collapsed={collapsed} />
-            <NavLink item={{ href: "/audit",      label: "Audit Trail", Icon: ScrollText }} active={isActive("/audit")} collapsed={collapsed} />
-            <NavLink item={{ href: "/launch",     label: "Launch",     Icon: Rocket }} active={isActive("/launch")} collapsed={collapsed} />
-            <NavLink item={{ href: "/playground", label: featureLabel("playground", "Playground"), Icon: SquareTerminal }} active={isActive("/playground")} collapsed={collapsed} />
-          </nav>
-
-          {/* Search hint — hidden when collapsed */}
-          {!collapsed && (
-            <button
-              onClick={() => router.push("/search")}
-              className="mt-2 w-full flex items-center gap-2 rounded-lg border border-border/60 bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:border-border transition-colors"
-            >
-              <Search size={12} className="shrink-0" />
-              <span className="flex-1 text-left">Search vectors…</span>
-              <kbd className="text-[9px] border border-border/60 rounded px-1 py-0.5 font-mono bg-accent">⌘K</kbd>
-            </button>
-          )}
-
-          {/* Divider */}
-          <div className={cn("border-t border-sidebar-border", collapsed ? "mx-1 my-2" : "mx-1 my-3")} />
-
-          {/* Projects */}
-          {!collapsed && (
-            <div className="flex items-center justify-between px-2.5 mb-1.5">
+        {/* Projects */}
+        <div className="mt-5">
+          {isCollapsed ? (
+            <div className="mb-2 flex flex-col items-center gap-2">
+              <div aria-hidden className="h-px w-6 bg-sidebar-border" />
+              <SidebarTip label="New project" show>
+                <button
+                  onClick={() => setPickerOpen(true)}
+                  aria-label="New project"
+                  className="grid size-9 place-items-center rounded-lg text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+                >
+                  <Plus className="size-4" aria-hidden />
+                </button>
+              </SidebarTip>
+            </div>
+          ) : (
+            <div className="mb-1.5 flex items-center justify-between px-2.5">
               <Link
                 href="/projects"
-                className="text-[11px] font-semibold uppercase tracking-[0.10em] text-muted-foreground hover:text-foreground transition-colors select-none"
+                className="text-xs font-medium text-subtle hover:text-foreground transition-colors select-none"
               >
                 Projects
               </Link>
               <button
                 onClick={() => setPickerOpen(true)}
                 title="New project"
-                className="flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-accent hover:text-card-foreground transition-colors"
+                className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
               >
-                <Plus size={10} />
+                <Plus className="size-3" aria-hidden />
                 New
               </button>
             </div>
           )}
 
-          {collapsed && (
-            <button
-              onClick={() => setPickerOpen(true)}
-              title="New project"
-              aria-label="New project"
-              className="flex h-9 w-9 mx-auto items-center justify-center rounded-lg text-muted-foreground hover:bg-accent/60 hover:text-foreground transition-colors mb-1"
-            >
-              <Plus size={14} aria-hidden />
-            </button>
-          )}
-
-          <div className="flex flex-col gap-0.5">
-             {isLoading ? (
-               <div className="flex flex-col gap-1.5 px-2 pt-1">
-                 {[1, 2, 3].map((i) => (
-                   <Skeleton key={i} className={cn("bg-accent/60", collapsed ? "h-9 w-9 mx-auto" : "h-7")} />
-                 ))}
-               </div>
+          <div className="space-y-0.5">
+            {isLoading ? (
+              <div className="flex flex-col gap-1.5 px-1 pt-1">
+                {[1, 2, 3].map((i) => (
+                  <Skeleton key={i} className={cn(isCollapsed ? "size-9 mx-auto" : "h-8")} />
+                ))}
+              </div>
             ) : projects.length === 0 ? (
-              !collapsed && (
+              !isCollapsed && (
                 <button
                   onClick={() => setPickerOpen(true)}
-                  className="mx-1 mt-1 flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-3 text-xs text-muted-foreground hover:border-muted hover:text-muted-foreground transition-colors"
+                  className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-hairline-strong py-3 text-xs text-muted-foreground hover:text-foreground transition-colors"
                 >
-                  <Plus size={12} />
+                  <Plus className="size-3.5" aria-hidden />
                   Create first project
                 </button>
               )
@@ -427,25 +466,32 @@ export function Sidebar() {
                 const running = p.status === "running" || p.status === "starting";
                 const cols = Array.from(new Set(p.collections || []));
 
-                if (collapsed) {
+                if (isCollapsed) {
                   return (
-                    <Link
-                      key={p.name}
-                      href={href}
-                      title={p.name}
-                      aria-label={p.name}
-                      className={cn(
-                        "relative flex h-9 w-9 mx-auto items-center justify-center rounded-lg transition-all duration-150",
-                        active
-                          ? "bg-[var(--v-accent-muted)] text-[var(--v-accent)] [box-shadow:inset_2px_0_0_var(--v-accent)]"
-                          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                      )}
-                    >
-                      <Layers size={14} aria-hidden />
-                      <span
-                        className={cn("absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full", running ? "bg-emerald-400" : "bg-muted-foreground/30")}
-                      />
-                    </Link>
+                    <SidebarTip key={p.name} label={p.name} show>
+                      <Link
+                        href={href}
+                        aria-label={p.name}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "relative mx-auto flex size-9 items-center justify-center rounded-lg transition-colors",
+                          active
+                            ? "bg-sidebar-accent text-foreground"
+                            : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+                        )}
+                      >
+                        {active ? (
+                          <span aria-hidden className="absolute top-2 bottom-2 left-0 w-[3px] rounded-full bg-primary" />
+                        ) : null}
+                        <Layers className={cn("size-4", active && "text-primary")} aria-hidden />
+                        <span
+                          className={cn(
+                            "absolute top-1.5 right-1.5 size-1.5 rounded-full",
+                            running ? "bg-success" : "bg-subtle/40",
+                          )}
+                        />
+                      </Link>
+                    </SidebarTip>
                   );
                 }
 
@@ -453,28 +499,29 @@ export function Sidebar() {
                   <div key={p.name}>
                     <Link
                       href={href}
+                      aria-current={active ? "page" : undefined}
                       className={cn(
-                        "group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150",
+                        "relative flex h-8 items-center justify-between rounded-lg px-2.5 text-[0.8125rem] transition-colors",
                         active
-                          ? "bg-[var(--v-accent-muted)] text-foreground [box-shadow:inset_2px_0_0_var(--v-accent)]"
-                          : "text-muted-foreground hover:bg-accent/60 hover:text-card-foreground"
+                          ? "bg-sidebar-accent font-medium text-foreground"
+                          : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
                       )}
                     >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Layers
-                          size={11}
-                          className={active ? "text-[var(--v-accent)]" : "text-muted-foreground group-hover:text-muted-foreground"}
-                        />
+                      {active ? (
+                        <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-full bg-primary" />
+                      ) : null}
+                      <span className="flex items-center gap-2 truncate">
+                        <Layers className={cn("size-3.5 shrink-0", active && "text-primary")} aria-hidden />
                         <span className="truncate">{p.name}</span>
                       </span>
                       <span
-                        className={cn("ml-1 h-2 w-2 rounded-full shrink-0", running ? "bg-emerald-400" : "bg-muted-foreground/40")}
+                        className={cn("ml-1 size-2 rounded-full shrink-0", running ? "bg-success" : "bg-subtle/40")}
                         title={p.nodesTotal > 1 ? `${p.nodesRunning}/${p.nodesTotal} nodes running` : running ? "running" : "at rest"}
                       />
                     </Link>
 
                     {active && cols.length > 0 && (
-                      <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-border pl-2">
+                      <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
                         {cols.map((col) => {
                           const colHref = `${href}/${encodeURIComponent(col)}`;
                           return (
@@ -482,13 +529,13 @@ export function Sidebar() {
                               key={col}
                               href={colHref}
                               className={cn(
-                                "flex items-center gap-1.5 rounded-md px-2 py-2 text-[11px] transition-all duration-150 truncate",
+                                "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs transition-colors truncate",
                                 path === colHref
-                                  ? "bg-[var(--v-accent-muted)] text-foreground"
-                                  : "text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground"
+                                  ? "bg-sidebar-accent font-medium text-foreground"
+                                  : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
                               )}
                             >
-                              <ChevronRight size={10} className="shrink-0 opacity-40" />
+                              <ChevronRight className="size-3 shrink-0 opacity-50" aria-hidden />
                               <span className="truncate">{col}</span>
                             </Link>
                           );
@@ -500,57 +547,80 @@ export function Sidebar() {
               })
             )}
           </div>
-
-          {/* Cloud projects — only rendered once a session + at least one
-              project resolves, so a signed-out or local-only user never sees
-              an empty section. */}
-          {!collapsed && cloudProjects.length > 0 && (
-            <>
-              <div className="flex items-center justify-between px-2.5 mb-1.5 mt-4">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.10em] text-muted-foreground select-none">
-                  Cloud Projects
-                </p>
-              </div>
-              <div className="flex flex-col gap-0.5">
-                {cloudProjects.map((p) => {
-                  const href = `/cloud/projects/${p.id}`;
-                  const active = path === href || path.startsWith(href + "/");
-                  return (
-                    <Link
-                      key={p.id}
-                      href={href}
-                      className={cn(
-                        "group flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-all duration-150",
-                        active
-                          ? "bg-[var(--v-accent-muted)] text-foreground [box-shadow:inset_2px_0_0_var(--v-accent)]"
-                          : "text-muted-foreground hover:bg-accent/60 hover:text-card-foreground"
-                      )}
-                    >
-                      <span className="flex items-center gap-1.5 truncate">
-                        <Cloud
-                          size={11}
-                          className={active ? "text-[var(--v-accent)]" : "text-muted-foreground group-hover:text-muted-foreground"}
-                        />
-                        <span className="truncate">{p.name}</span>
-                      </span>
-                      <span
-                        className={cn("ml-1 h-2 w-2 rounded-full shrink-0", p.status === "active" ? "bg-emerald-400" : "bg-muted-foreground/40")}
-                        title={p.status}
-                      />
-                    </Link>
-                  );
-                })}
-              </div>
-            </>
-          )}
         </div>
 
-        <StatusFooter
-          collapsed={collapsed}
-          settingsOpen={settingsOpen}
-          onSettingsToggle={() => setSettingsOpen((o) => !o)}
-        />
+        {/* Cloud projects */}
+        {!isCollapsed && cloudProjects.length > 0 && (
+          <div className="mt-5">
+            <p className="mb-1.5 px-2.5 text-xs font-medium text-subtle select-none">Cloud Projects</p>
+            <div className="space-y-0.5">
+              {cloudProjects.map((p) => {
+                const href = `/cloud/projects/${p.id}`;
+                const active = path === href || path.startsWith(href + "/");
+                return (
+                  <Link
+                    key={p.id}
+                    href={href}
+                    className={cn(
+                      "relative flex h-8 items-center justify-between rounded-lg px-2.5 text-[0.8125rem] transition-colors",
+                      active
+                        ? "bg-sidebar-accent font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-sidebar-accent/70 hover:text-foreground",
+                    )}
+                  >
+                    {active ? (
+                      <span aria-hidden className="absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-full bg-primary" />
+                    ) : null}
+                    <span className="flex items-center gap-2 truncate">
+                      <Cloud className={cn("size-3.5 shrink-0", active && "text-primary")} aria-hidden />
+                      <span className="truncate">{p.name}</span>
+                    </span>
+                    <span
+                      className={cn("ml-1 size-2 rounded-full shrink-0", p.status === "active" ? "bg-success" : "bg-subtle/40")}
+                      title={p.status}
+                    />
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </nav>
+
+      <StatusFooter
+        collapsed={isCollapsed}
+        settingsOpen={settingsOpen}
+        onSettingsToggle={() => setSettingsOpen((o) => !o)}
+      />
+    </div>
+  );
+
+  return (
+    <>
+      {/* Desktop sticky sidebar */}
+      <aside
+        aria-label="Valori application navigation sidebar"
+        data-collapsed={collapsed || undefined}
+        className={cn(
+          "hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none lg:flex",
+          collapsed ? "w-16" : "w-64",
+        )}
+      >
+        {renderSidebarBody(collapsed, false)}
       </aside>
+
+      {/* Mobile slide-over drawer */}
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation">
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={() => onMobileOpenChange?.(false)}
+          />
+          <aside className="fixed inset-y-0 left-0 z-10 flex w-72 flex-col border-r border-sidebar-border bg-sidebar shadow-[var(--shadow-e-lg)]">
+            {renderSidebarBody(false, true)}
+          </aside>
+        </div>
+      ) : null}
 
       <ProjectModePicker
         open={pickerOpen}

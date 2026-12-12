@@ -21,6 +21,10 @@ import { timeAgo } from "@/lib/time";
 import { EVENT_DOT } from "@/lib/event-types";
 import { cn } from "@/lib/utils";
 import type { ActivityEvent } from "@/app/api/activity/route";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { EmptyState } from "@/components/ui/empty-state";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { MetricCard } from "@/components/ui/metric-card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -172,44 +176,40 @@ function OverviewCard({ projects }: { projects: ManifestProject[] }) {
   ];
 
   return (
-    <div className="rounded-2xl border border-border bg-card px-5 py-4 flex flex-col gap-3">
-      <div className="flex items-center justify-between">
+    <Panel className="px-5 py-4 flex flex-col gap-4">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <span className={`h-2 w-2 rounded-full animate-breathe ${online ? "bg-emerald-500" : "bg-amber-500"}`} />
+          <span className={`size-2 rounded-full animate-breathe ${online ? "bg-success" : "bg-warning"}`} />
           <p className="text-sm font-semibold text-foreground">Overview</p>
         </div>
         <div className="flex items-center gap-3 flex-wrap justify-end">
           {metaStats.map(s => (
-            <span key={s.label} className="text-[10px] text-muted-foreground font-mono">
+            <span key={s.label} className="text-xs text-muted-foreground font-mono tabular-nums">
               {s.label}{" "}
-              <span className={s.accent ? "text-emerald-500" : "text-foreground"}>{s.value}</span>
+              <span className={s.accent ? "text-success" : "text-foreground"}>{s.value}</span>
             </span>
           ))}
           {version && (
-            <span className="text-[10px] font-mono text-muted-foreground px-2 py-0.5 rounded bg-accent border border-border/60">
+            <span className="text-xs font-mono text-muted-foreground px-2 py-0.5 rounded-md bg-raised border border-border">
               v{version}
             </span>
           )}
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-        {(stats as { label: string; value: string; accent?: boolean; glow?: boolean }[]).map((s, i) => (
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        {(stats as { label: string; value: string; accent?: boolean; glow?: boolean }[]).map((s) => (
           <MetricCard
             key={s.label}
             label={s.label}
             value={s.value}
-            className={cn(
-              "animate-stat-pop",
-              s.glow && "animate-chain-glow"
-            )}
-            style={{ animationDelay: `${i * 40}ms`, animationFillMode: "both" }}
+            className={s.glow ? "animate-chain-glow" : undefined}
           />
         ))}
       </div>
 
       <div className="flex items-center gap-4 overflow-x-auto py-1">
-        <p className="text-[10px] text-muted-foreground/60 font-mono shrink-0">Activity · {WEEKS}w</p>
+        <p className="text-xs text-subtle font-mono shrink-0">Activity · {WEEKS}w</p>
         <div
           style={{
             display: "grid",
@@ -225,7 +225,7 @@ function OverviewCard({ projects }: { projects: ManifestProject[] }) {
             const opacity = Math.max(0.3, intensity);
             const bg = intensity === 0
               ? "var(--v-heatmap-empty)"
-              : `color-mix(in oklch, var(--v-accent) ${Math.round(opacity * 100)}%, transparent)`;
+              : `color-mix(in oklch, var(--signal) ${Math.round(opacity * 100)}%, transparent)`;
             return (
               <div
                 key={i}
@@ -236,13 +236,13 @@ function OverviewCard({ projects }: { projects: ManifestProject[] }) {
             );
           })}
         </div>
-        <div className="ml-auto shrink-0 flex items-center gap-1 text-[9px] text-muted-foreground/50 font-mono">
-          <span>48h ago</span>
-          <span className="mx-8">24h ago</span>
-          <span>Now</span>
+        <div className="ml-auto shrink-0 flex items-center gap-4 text-[0.6875rem] text-subtle font-mono">
+          <span>{WEEKS}w ago</span>
+          <span>{Math.floor(WEEKS / 2)}w ago</span>
+          <span>Today</span>
         </div>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -286,24 +286,25 @@ function RecentActivityPanel() {
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card overflow-hidden flex flex-col">
+    <Panel className="overflow-hidden flex flex-col">
       <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
         <p className="text-sm font-semibold text-foreground">Recent activity</p>
-        <Link href="/audit" className="text-[11px] text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1">
+        <Link href="/audit" className="text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1">
           View timeline <ArrowRight size={11} />
         </Link>
       </div>
 
-      <div className="divide-y divide-border/60">
+      <div className="divide-y divide-border">
         {loading ? (
           <div className="flex items-center justify-center py-8">
-            <div className="h-4 w-4 rounded-full border-2 border-[var(--v-accent)] border-t-transparent animate-spin" />
+            <div className="size-4 rounded-full border-2 border-primary border-t-transparent animate-spin" />
           </div>
         ) : disabled || events.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-10 gap-2">
-            <p className="text-xs text-muted-foreground">No activity yet</p>
-            <p className="text-[11px] text-muted-foreground/60">Events will appear once you start inserting records.</p>
-          </div>
+          <EmptyState
+            title="No activity yet"
+            description="Events will appear once you start inserting records."
+            className="border-0 rounded-none bg-transparent py-10"
+          />
         ) : (
           shown.map(e => {
             const dot = EVENT_DOT[e.event_type] ?? "bg-muted-foreground/40";
@@ -353,7 +354,7 @@ function RecentActivityPanel() {
                   onClick={() => setPage(n)}
                   className={`flex h-6 min-w-[24px] items-center justify-center rounded px-1.5 text-[11px] font-medium transition-colors ${
                     page === n
-                      ? "bg-[var(--v-accent)] text-white"
+                      ? "bg-primary text-primary-foreground"
                       : "text-muted-foreground hover:bg-accent hover:text-foreground"
                   }`}
                 >
@@ -371,7 +372,7 @@ function RecentActivityPanel() {
           </div>
         </div>
       )}
-    </div>
+    </Panel>
   );
 }
 
@@ -529,33 +530,33 @@ function ProjectsPanel({
   ];
 
   return (
-    <div className="rounded-xl border border-border bg-card overflow-hidden flex flex-col">
+    <Panel className="overflow-hidden flex flex-col">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
         <p className="text-sm font-semibold text-foreground">Projects</p>
         <button
           onClick={onCreateProject}
-          className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--v-accent)] hover:opacity-80 transition-opacity"
+          className="flex items-center gap-1 text-xs font-medium text-signal-ink hover:underline"
         >
-          <Plus size={11} /> New
+          <Plus size={12} /> New
         </button>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-0.5 px-3 py-2 border-b border-border/60 shrink-0">
+      <div className="flex items-center gap-1 px-3 py-2 border-b border-border shrink-0">
         {tabs.map(t => (
           <button
             key={t.key}
             onClick={() => { setTab(t.key); setShowAll(false); }}
             className={cn(
-              "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors",
+              "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors",
               tab === t.key
-                ? "bg-[var(--v-accent-muted)] text-[var(--v-accent)]"
+                ? "bg-accent text-foreground"
                 : "text-muted-foreground hover:text-foreground hover:bg-accent/60",
             )}
           >
             {t.label}
-            <span className={cn("font-mono text-[10px]", tab === t.key ? "text-[var(--v-accent)]" : "text-muted-foreground/60")}>
+            <span className={cn("font-mono text-[0.6875rem] tabular-nums", tab === t.key ? "text-foreground" : "text-subtle")}>
               {counts[t.key]}
             </span>
           </button>
@@ -565,21 +566,17 @@ function ProjectsPanel({
       {/* Project card grid */}
       <div className="flex-1 overflow-y-auto p-4">
         {visibleProjects.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-12 gap-3">
-            <div className="h-10 w-10 rounded-xl border border-dashed border-border flex items-center justify-center">
-              <FolderOpen size={18} className="text-muted-foreground" />
-            </div>
-            <div className="text-center">
-              <p className="text-xs font-medium text-foreground">No projects yet</p>
-              <p className="text-[11px] text-muted-foreground mt-0.5">Create your first project to get started.</p>
-            </div>
-            <button
-              onClick={onCreateProject}
-              className="flex items-center gap-1.5 rounded-lg bg-[var(--v-accent)] px-4 py-2 text-xs font-medium text-white hover:opacity-90"
-            >
-              <Plus size={12} /> Create project
-            </button>
-          </div>
+          <EmptyState
+            icon={FolderOpen}
+            title="No projects yet"
+            description="Create your first project to get started."
+            action={
+              <Button size="sm" onClick={onCreateProject} className="gap-1.5">
+                <Plus size={14} /> Create project
+              </Button>
+            }
+            className="border-0 bg-transparent py-10"
+          />
         ) : filtered.length === 0 ? (
           <div className="flex items-center justify-center py-8">
             <p className="text-xs text-muted-foreground">No {tab} projects</p>
@@ -618,22 +615,22 @@ function ProjectsPanel({
       </div>
 
       {/* Load more / tip */}
-      <div className="border-t border-border/60 px-4 py-2.5 flex items-center justify-between shrink-0">
+      <div className="border-t border-border px-4 py-2.5 flex items-center justify-between shrink-0">
         {more > 0 ? (
           <button
             onClick={() => setShowAll(v => !v)}
-            className="text-xs text-[var(--v-accent)] hover:opacity-80 transition-opacity flex items-center gap-1"
+            className="text-xs text-signal-ink hover:underline flex items-center gap-1"
           >
             <Plus size={11} /> {more} more project{more !== 1 ? "s" : ""}
           </button>
         ) : (
           <span />
         )}
-        <Link href="/proof" className="text-[11px] text-muted-foreground hover:text-foreground transition-colors">
+        <Link href="/proof" className="text-xs text-muted-foreground hover:text-foreground transition-colors">
           View proof →
         </Link>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -650,17 +647,17 @@ function QuickActions({ onCreateProject }: { onCreateProject: () => void }) {
   ];
 
   return (
-    <div className="rounded-xl border border-border bg-card px-4 py-4 flex flex-col sm:flex-row gap-4">
+    <Panel className="px-4 py-4 flex flex-col sm:flex-row gap-4">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1">
         {actions.map(a => {
           const inner = (
             <>
-              <div className="h-8 w-8 rounded-lg bg-accent border border-border/60 flex items-center justify-center shrink-0">
+              <div className="size-8 rounded-lg bg-raised border border-border flex items-center justify-center shrink-0">
                 <a.Icon size={14} className="text-muted-foreground" />
               </div>
               <div className="text-left">
                 <p className="text-xs font-medium text-foreground">{a.label}</p>
-                <p className="text-[11px] text-muted-foreground mt-0.5">{a.desc}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{a.desc}</p>
               </div>
             </>
           );
@@ -684,16 +681,16 @@ function QuickActions({ onCreateProject }: { onCreateProject: () => void }) {
         })}
       </div>
       <div className="hidden sm:flex items-start gap-2.5 border-l border-border pl-4 min-w-[180px] max-w-[220px]">
-        <Lightbulb size={14} className="text-[var(--v-accent)] shrink-0 mt-0.5" />
+        <Lightbulb size={14} className="text-signal shrink-0 mt-0.5" />
         <div>
           <p className="text-xs font-medium text-foreground">Tip</p>
-          <p className="text-[11px] text-muted-foreground mt-1 leading-relaxed">{tip}</p>
-          <Link href="/help" className="text-[11px] text-[var(--v-accent)] hover:underline mt-1.5 inline-block">
+          <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{tip}</p>
+          <Link href="/help" className="text-xs text-signal-ink hover:underline mt-1.5 inline-block">
             Learn more →
           </Link>
         </div>
       </div>
-    </div>
+    </Panel>
   );
 }
 
@@ -752,43 +749,42 @@ export default function HomePage() {
 
   return (
     <>
-      <div className="flex flex-col gap-5 w-full max-w-[1920px] mx-auto">
+      <div className="container-page flex flex-col gap-6">
 
         {/* ── Header ── */}
-        <div className="animate-fade-up flex items-start justify-between gap-4" style={{ animationDelay: "0ms" }}>
-          <div>
-            <h1 className="text-2xl font-semibold text-foreground tracking-tight">Workspace</h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {online ? (
-                <>
-                  {activeProject && (
-                    <span className="font-medium text-foreground mr-1.5">{activeProject.name}</span>
-                  )}
-                  <span className="font-mono">{(recordCount ?? 0).toLocaleString()}</span> records
-                  {" · "}<span className="text-emerald-600 dark:text-emerald-400">● Running</span>
-                </>
-              ) : (
-                "Open a project to start its session — your data stays put between restarts."
-              )}
-            </p>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => refresh()}
-              className="rounded-lg border border-border p-2 text-muted-foreground hover:text-foreground hover:bg-accent hover:rotate-180 transition-all duration-500"
-              title="Refresh"
-            >
-              <RefreshCw size={14} />
-            </button>
-            <button
-              onClick={() => setPickerOpen(true)}
-              className="flex items-center gap-2 rounded-lg bg-[var(--v-accent)] hover:opacity-90 hover:scale-[1.03] active:scale-[0.97] px-4 py-2 text-sm font-medium text-white transition-all duration-150"
-            >
-              <Plus size={14} />
-              New Project
-            </button>
-          </div>
-        </div>
+        <PageHeader
+          title="Workspace"
+          subtitle={
+            online ? (
+              <span className="inline-flex items-center gap-2 flex-wrap">
+                {activeProject && (
+                  <span className="font-medium text-foreground">{activeProject.name}</span>
+                )}
+                <span className="font-mono tabular-nums">{(recordCount ?? 0).toLocaleString()} records</span>
+                <StatusBadge tone="success">Running</StatusBadge>
+              </span>
+            ) : (
+              "Open a project to start its session — your data stays put between restarts."
+            )
+          }
+          actions={
+            <>
+              <Button
+                variant="outline"
+                size="icon"
+                onClick={() => refresh()}
+                title="Refresh"
+                aria-label="Refresh"
+              >
+                <RefreshCw size={14} />
+              </Button>
+              <Button size="sm" onClick={() => setPickerOpen(true)} className="gap-1.5">
+                <Plus size={14} />
+                New Project
+              </Button>
+            </>
+          }
+        />
 
         {/* ── Getting started ── */}
         <GettingStarted
@@ -798,22 +794,17 @@ export default function HomePage() {
         />
 
         {/* ── Overview ── */}
-        <div className="animate-fade-up" style={{ animationDelay: "60ms" }}>
-          <OverviewCard projects={projects} />
-        </div>
+        <OverviewCard projects={projects} />
 
         {/* ── Two-column: Recent Activity + Projects ── */}
         {isLoading ? (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {[0, 1].map(i => (
-              <Skeleton key={i} className="h-64 rounded-xl bg-accent/60" style={{ animationDelay: `${i * 80}ms` }} />
+              <Skeleton key={i} className="h-64 rounded-xl" />
             ))}
           </div>
         ) : (
-          <div
-            className="animate-fade-up grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-4"
-            style={{ animationDelay: "120ms" }}
-          >
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_1.1fr] gap-4">
             <RecentActivityPanel />
             <ProjectsPanel
               projects={orderedProjects}
@@ -831,9 +822,7 @@ export default function HomePage() {
         )}
 
         {/* ── Quick actions ── */}
-        <div className="animate-fade-up" style={{ animationDelay: "180ms" }}>
-          <QuickActions onCreateProject={() => setPickerOpen(true)} />
-        </div>
+        <QuickActions onCreateProject={() => setPickerOpen(true)} />
 
       </div>
 

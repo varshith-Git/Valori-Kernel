@@ -1,18 +1,23 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/lib/theme";
 import { AppShellGate } from "@/components/layout/AppShellGate";
 import { GlobalErrorBoundary } from "@/components/layout/GlobalErrorBoundary";
 
-// The app's CSS (globals.css) has referenced `var(--font-geist-sans)` since
-// the beginning, but nothing ever defined that variable — no next/font
-// import, no @font-face, no font files anywhere in the repo. Every page has
-// silently been rendering in the browser/OS default fallback font. This is
-// what actually loads the intended typeface and injects the CSS variable
-// globals.css already expects.
-const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"], display: "swap" });
-const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"], display: "swap" });
+// Inter with its optical-size axis: large headings get the tighter "Display" cut automatically.
+const sans = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  axes: ["opsz"],
+  display: "swap",
+});
+
+const mono = Geist_Mono({
+  variable: "--font-geist-mono",
+  subsets: ["latin"],
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "Valori",
@@ -26,9 +31,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      /* Start in dark — the inline script below immediately corrects to the
+      /* Start in light — the inline script below immediately corrects to the
          stored preference before first paint, preventing flash of wrong theme. */
-      className={`h-full dark antialiased ${geistSans.variable} ${geistMono.variable}`}
+      className={`h-full light antialiased ${sans.variable} ${mono.variable}`}
       suppressHydrationWarning
     >
       <head>
@@ -36,7 +41,7 @@ export default function RootLayout({
             Reads localStorage and applies the correct class before React hydrates. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem('valori-theme');var d=(!t||t==='system')?(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):t;document.documentElement.classList.remove('dark','light');document.documentElement.classList.add(d);document.documentElement.setAttribute('data-theme',d);}catch(e){}})();`,
+            __html: `(function(){try{var t=localStorage.getItem('valori-theme');var d=!t?'light':(t==='system'?(window.matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):t);document.documentElement.classList.remove('dark','light');document.documentElement.classList.add(d);document.documentElement.setAttribute('data-theme',d);}catch(e){}})();`,
           }}
         />
       </head>
