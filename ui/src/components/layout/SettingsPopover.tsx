@@ -49,21 +49,21 @@ export function SettingsPopover({
     <div
       ref={popoverRef}
       style={{ position: "fixed", left: pos.left, bottom: pos.bottom, zIndex: 9999, width: "14rem" }}
-      className="rounded-xl border border-border bg-popover shadow-e-md ring-1 ring-foreground/10 overflow-hidden"
+      className="rounded-xl border border-border bg-popover shadow-[var(--shadow-e-md)] overflow-hidden"
     >
       {/* Appearance */}
       <div className="p-2.5">
-        <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground px-1.5 mb-1.5">
+        <p className="text-xs font-medium text-subtle px-1.5 mb-1.5">
           Appearance
         </p>
         <div className="grid grid-cols-2 gap-1">
           <button
             onClick={() => setTheme("light")}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors border",
               pref === "light"
-                ? "bg-[var(--v-accent-muted)] text-[var(--v-accent)] border border-[var(--v-accent)]/30"
-                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground border border-transparent",
+                ? "bg-accent text-foreground border-border-strong"
+                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground border-transparent",
             )}
           >
             <Sun size={12} aria-hidden />
@@ -72,10 +72,10 @@ export function SettingsPopover({
           <button
             onClick={() => setTheme("dark")}
             className={cn(
-              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
+              "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors border",
               pref === "dark"
-                ? "bg-[var(--v-accent-muted)] text-[var(--v-accent)] border border-[var(--v-accent)]/30"
-                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground border border-transparent",
+                ? "bg-accent text-foreground border-border-strong"
+                : "text-muted-foreground hover:bg-accent/70 hover:text-foreground border-transparent",
             )}
           >
             <Moon size={12} aria-hidden />
