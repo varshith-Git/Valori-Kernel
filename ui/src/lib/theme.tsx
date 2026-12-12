@@ -15,8 +15,8 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: "dark",
-  pref: "dark",
+  theme: "light",
+  pref: "light",
   setTheme: () => {},
   toggle: () => {},
 });
@@ -49,8 +49,8 @@ function applyTheme(theme: Theme) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [pref, setPref] = useState<ThemePref>("dark");
-  const [theme, setResolvedTheme] = useState<Theme>("dark");
+  const [pref, setPref] = useState<ThemePref>("light");
+  const [theme, setResolvedTheme] = useState<Theme>("light");
 
   useEffect(() => {
     async function loadTheme() {
@@ -95,7 +95,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         stored = localStorage.getItem(LEGACY_LOCALSTORAGE_KEY) as ThemePref | null;
       }
 
-      const initial = stored ?? "dark";
+      const initial = stored ?? "light";
       const resolved = resolveTheme(initial);
       setPref(initial);
       setResolvedTheme(resolved);

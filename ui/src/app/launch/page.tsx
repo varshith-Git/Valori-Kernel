@@ -10,6 +10,9 @@ import { buildMembers, makeDefaultNodes as makeDefaultNodesShared, nextNodeConfi
 import { DIMENSIONS } from "@/lib/dimensions";
 import { timeAgo } from "@/lib/time";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { PageHeader } from "@/components/ui/page-header";
+import { Panel } from "@/components/ui/panel";
+import { Button } from "@/components/ui/button";
 
 // ─── constants ───────────────────────────────────────────────────────────────
 
@@ -528,18 +531,24 @@ export default function LaunchPage() {
   const singleActive = singleStatus?.status === "running" || singleStatus?.status === "starting";
 
   return (
-    <div className="flex flex-col gap-8 w-full max-w-[1600px] pb-12">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-semibold text-foreground tracking-tight">Cluster Launcher</h1>
-        <p className="mt-1.5 text-sm text-muted-foreground">
-          Start and manage Valori node processes directly from the UI.
-          {repoRoot && <span className="ml-2 font-mono text-[11px] text-muted-foreground">{repoRoot}</span>}
-        </p>
-      </div>
+    <div className="container-page flex flex-col gap-8 pb-12">
+      <PageHeader
+        title="Cluster Launcher"
+        subtitle={
+          <>
+            Start and manage Valori node processes directly from the UI.
+            {repoRoot && <span className="ml-2 font-mono text-xs text-muted-foreground">{repoRoot}</span>}
+          </>
+        }
+        actions={
+          <Button variant="outline" size="sm" onClick={fetchStatus} className="gap-1.5">
+            <RefreshCw size={13} /> Refresh
+          </Button>
+        }
+      />
 
       {/* Mode toggle */}
-      <div className="flex gap-2 items-center">
+      <div className="flex gap-2 items-center flex-wrap">
         {([
           { id: "single",  icon: <Server size={15} />,  label: "Single Node" },
           { id: "cluster", icon: <Network size={15} />, label: "Cluster"      },
@@ -548,26 +557,20 @@ export default function LaunchPage() {
           <button
             key={m.id}
             onClick={() => setMode(m.id)}
-            className={`flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-medium border transition-colors ${
+            className={`flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium border transition-colors ${
               mode === m.id
-                ? "border-[var(--v-accent)] bg-[var(--v-accent-muted)] text-foreground"
-                : "border-border bg-card text-muted-foreground hover:text-foreground hover:bg-accent"
+                ? "border-primary bg-accent text-foreground"
+                : "border-border bg-surface text-muted-foreground hover:text-foreground hover:bg-accent/60"
             }`}
           >
             {m.icon}{m.label}
           </button>
         ))}
-        <button
-          onClick={fetchStatus}
-          className="ml-auto flex items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
-        >
-          <RefreshCw size={12} /> Refresh
-        </button>
       </div>
 
       {/* ── Single node ── */}
       {mode === "single" && (
-        <div className="rounded-2xl border border-border bg-card p-6 shadow-sm flex flex-col gap-5">
+        <Panel className="p-6 flex flex-col gap-5">
           <div className="flex items-center gap-2">
             <Server size={15} className="text-muted-foreground" />
             <h2 className="text-sm font-semibold text-foreground">Standalone Node</h2>
@@ -610,14 +613,14 @@ export default function LaunchPage() {
               <LogViewer nodeId={sc.id} />
             </div>
           )}
-        </div>
+        </Panel>
       )}
 
       {/* ── Cluster ── */}
       {mode === "cluster" && (
         <div className="flex flex-col gap-5">
           {/* Shared config */}
-          <div className="rounded-2xl border border-border bg-card p-6 shadow-sm flex flex-col gap-5">
+          <Panel className="p-6 flex flex-col gap-5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Network size={15} className="text-muted-foreground" />
@@ -672,7 +675,7 @@ export default function LaunchPage() {
                 </button>
               )}
             </div>
-          </div>
+          </Panel>
 
           {/* Per-node cards */}
           <div className="flex flex-col gap-3">

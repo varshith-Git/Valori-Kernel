@@ -20,13 +20,15 @@ export default async function CloudLayout({ children }: { children: React.ReactN
     const org = membership?.organizations
 
     return (
-        <div className="min-h-screen bg-background text-foreground">
-            <header className="flex items-center justify-between border-b border-border px-6 py-3">
-                <Link href="/cloud" className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                    <Cloud size={16} className="text-[var(--v-accent)]" />
-                    {org?.name ?? 'Personal'}
-                </Link>
-                <span className="text-xs text-muted-foreground">{user.email}</span>
+        <div className="min-h-screen bg-band text-foreground">
+            <header className="border-b border-border bg-background">
+                <div className="container-page flex h-14 items-center justify-between">
+                    <Link href="/cloud" className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <Cloud size={16} className="text-foreground" />
+                        {org?.name ?? 'Personal'}
+                    </Link>
+                    <span className="text-xs text-muted-foreground">{user.email}</span>
+                </div>
             </header>
             <main>{children}</main>
         </div>
