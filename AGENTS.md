@@ -316,6 +316,7 @@ still supported.
 | `VALORI_SHARED_ADMIN_TOKEN` | — | Shared worker management secret (at least 32 characters); required in shared mode |
 | `VALORI_SHARED_MAX_PROJECTS` | 100 | Maximum registered projects per shared worker process |
 | `VALORI_EVENT_LOG_PATH` | — | Audit log path (omit = in-memory only) |
+| `VALORI_WAL_FLUSH_EVERY` | 1 (sync every commit) | Phase 1 WP1: opt-in batched-fsync cadence for single-event commits. Omit = durable-by-default (every acknowledged write is fsynced before the response). Setting N > 1 trades durability for throughput; a 1s background backstop bounds the exposure. See `docs/DURABILITY.md` |
 | `VALORI_SNAPSHOT_PATH` | — | Snapshot file path |
 | `VALORI_SNAPSHOT_INTERVAL` | — | Periodic autosave interval in seconds (standalone only; needs `VALORI_SNAPSHOT_PATH`). UI-launched nodes set 60. Omit = snapshot only on graceful shutdown |
 | `VALORI_AUTH_TOKEN` | — | Bearer token (omit = no auth) |
@@ -528,6 +529,7 @@ AND multi-node" above); a `ui/**` change needs `cd ui && npx tsc --noEmit -p .` 
 | `docs/THREAT_MODEL.md` | Security model, keyed BLAKE3 MAC analysis |
 | `docs/CAPACITY.md` | Vectors/GB, RAM, WAL growth, S3 cost |
 | `docs/DR.md` | Snapshot-to-S3, restore, cross-region runbook |
+| `docs/DURABILITY.md` | What an acknowledged write guarantees, per deployment mode and failure class (local fsync durability vs. offsite DR) |
 | `docs/CLUSTER.md` | Cluster operations and setup wizard |
 | `CHANGELOG.md` | Version history |
 | `CONTRIBUTING.md` | Contribution guidelines |

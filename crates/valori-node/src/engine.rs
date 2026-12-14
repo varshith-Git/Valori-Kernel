@@ -58,6 +58,7 @@ impl EngineFromNodeConfig for Engine {
             wal_path: cfg.wal_path.clone(),
             event_log_path: cfg.event_log_path.clone(),
             event_log_rotation_bytes: cfg.event_log_rotation_bytes,
+            event_log_flush_every: cfg.event_log_flush_every,
             decay_half_life_secs: cfg.decay_half_life_secs,
             shard_count: cfg.shard_count,
             object_store_keep: cfg.object_store_keep,

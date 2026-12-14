@@ -168,6 +168,7 @@ fn open_project(path: &FsPath, manifest: Manifest) -> Result<Project, String> {
         wal_path: None,
         event_log_path: Some(log_path),
         event_log_rotation_bytes: Some(0),
+        event_log_flush_every: None,
         decay_half_life_secs: None,
         shard_count: 1,
         object_store_keep: 3,

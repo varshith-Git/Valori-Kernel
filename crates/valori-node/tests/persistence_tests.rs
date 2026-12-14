@@ -67,10 +67,13 @@ async fn test_index_persistence() {
 /// record was byte-identical. Fixed by routing through
 /// `commit_and_apply_ns()` (like every other mutation) plus an explicit
 /// `flush_pending_events()` before "restart" here — mirrors what
-/// `main.rs::shutdown_signal` now does for real, since a single-event
-/// commit like this one only flushes its write buffer on demand
-/// (`DEFAULT_WRITE_BUFFER_SIZE = 64`), unlike a batch insert, which
-/// always flushes unconditionally.
+/// `main.rs::shutdown_signal` now does for real. Under the default
+/// synchronous flush cadence (Phase 1 WP1, `DEFAULT_FLUSH_EVERY = 1`) a
+/// single-event commit already fsyncs before returning, so this explicit
+/// call is now a no-op in the default config; it's kept because an
+/// operator who opts into batching (`VALORI_WAL_FLUSH_EVERY > 1`) still
+/// needs it, and `main.rs`'s real shutdown/snapshot paths call it
+/// unconditionally for the same reason.
 #[tokio::test]
 async fn test_state_hash_survives_restart_after_collection_create() {
     use valori_kernel::snapshot::blake3::hash_state_blake3;

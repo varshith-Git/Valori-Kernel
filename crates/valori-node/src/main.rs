@@ -75,6 +75,28 @@ async fn main() {
 
     tracing::info!("Initializing Valori Node with config: {:?}", cfg);
 
+    // WP1 closeout A1: VALORI_WAL_FLUSH_EVERY > 1 trades durability for
+    // throughput (see docs/DURABILITY.md's "Opt-in batching" section) — a
+    // loud, impossible-to-miss startup warning, not just a doc comment,
+    // since this is exactly the kind of setting that's easy to copy into a
+    // production/customer-facing deployment without re-reading why it
+    // exists. Any node intended to serve a paying customer (the Valori
+    // Cloud dedicated/Docker-provisioned path — see docs/DURABILITY.md)
+    // must leave this unset; shared-worker ("free tier") hosting is
+    // unaffected regardless, since `shared.rs` always forces synchronous
+    // fsync for every project irrespective of this env var.
+    if let Some(n) = cfg.event_log_flush_every {
+        if n > 1 {
+            tracing::warn!(
+                "VALORI_WAL_FLUSH_EVERY={n} is set — this node will acknowledge up to {n} \
+                 single-event writes before fsyncing them. A crash can lose any of those \
+                 acknowledged-but-unflushed writes. This is NEVER safe for a customer-facing \
+                 (Valori Cloud) deployment. See docs/DURABILITY.md before using this in \
+                 production."
+            );
+        }
+    }
+
     // ── Storage connectivity gate ───────────────────────────────────────────
     // If VALORI_OBJECT_STORE_URL is set, the node must prove it can actually
     // write to and read from it BEFORE accepting any traffic — otherwise the
@@ -152,6 +174,13 @@ async fn main() {
     let shared_state: SharedEngine = Arc::new(RwLock::new(engine));
 
     // ── Auto-snapshot task ────────────────────────────────────────────────────
+    // WP1.3: flush the EventCommitter's write buffer under the SAME write
+    // lock used to take the snapshot, so the snapshot can never be ahead of
+    // what's durably on the WAL (previously this task only read-locked and
+    // saved, so a buffered-but-unflushed commit — possible whenever an
+    // operator opts into VALORI_WAL_FLUSH_EVERY > 1 — could be captured in
+    // the snapshot but not yet on disk; `try_recover`'s event-log-first
+    // priority would then silently regress past it on restart).
     if let (Some(path), Some(secs)) = (cfg.snapshot_path.clone(), cfg.auto_snapshot_interval_secs) {
         let state_clone = shared_state.clone();
         tokio::spawn(async move {
@@ -163,15 +192,43 @@ async fn main() {
                 let state_for_snap = state_clone.clone();
                 let path_for_snap = path.clone();
                 match tokio::task::spawn_blocking(move || {
-                    state_for_snap
-                        .blocking_read()
-                        .save_snapshot(Some(&path_for_snap))
+                    let mut guard = state_for_snap.blocking_write();
+                    guard.flush_pending_events()?;
+                    guard.save_snapshot(Some(&path_for_snap))
                 })
                 .await
                 {
                     Ok(Ok(_)) => tracing::info!("Snapshot saved to {:?}", path),
                     Ok(Err(e)) => tracing::error!("Snapshot failed: {:?}", e),
                     Err(e) => tracing::error!("Snapshot task panicked: {:?}", e),
+                }
+            }
+        });
+    }
+
+    // ── WAL flush backstop ───────────────────────────────────────────────────
+    // WP1.1/1.2: bounds how long a buffered-but-unflushed commit can sit
+    // before reaching disk. Only spawned when an operator has explicitly
+    // opted into batching via VALORI_WAL_FLUSH_EVERY > 1 — under the default
+    // (synchronous, flush_every=1) write_buf is always empty between commits,
+    // so this task would be a pure no-op write-lock acquisition every tick
+    // with zero benefit; not spawning it at all avoids that perpetual
+    // contention point under the recommended default.
+    if cfg.event_log_path.is_some() && cfg.event_log_flush_every.is_some_and(|n| n > 1) {
+        let state_clone = shared_state.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(1));
+            loop {
+                interval.tick().await;
+                let state_for_flush = state_clone.clone();
+                match tokio::task::spawn_blocking(move || {
+                    state_for_flush.blocking_write().flush_pending_events()
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => tracing::error!("WAL flush backstop failed: {:?}", e),
+                    Err(e) => tracing::error!("WAL flush backstop task panicked: {:?}", e),
                 }
             }
         });
@@ -284,36 +341,39 @@ async fn shutdown_signal(state: SharedEngine, snapshot_path: Option<std::path::P
     // drop_collection) still buffered in the EventCommitter before
     // shutdown — previously relied solely on Engine::drop(), which is not
     // guaranteed to fire (background tasks can keep the Arc<RwLock<Engine>>
-    // alive past this point). A write lock is needed for this (unlike the
-    // read lock save_snapshot alone required), so this now takes the write
-    // lock unconditionally on shutdown, flushes, then saves the snapshot
-    // in the same locked scope.
-    tracing::info!("Shutdown signal received — flushing pending events");
-    let flush_result = tokio::task::spawn_blocking({
-        let state = state.clone();
-        move || state.blocking_write().flush_pending_events()
+    // alive past this point).
+    //
+    // WP1 closeout A2: flush and save MUST happen under ONE write-lock
+    // acquisition, not two separate ones (the previous version of this
+    // function took a write lock to flush, released it, then took a
+    // SEPARATE read lock to snapshot — its own comment claimed "in the same
+    // locked scope," which was not actually true of the code). The gap
+    // between two separate acquisitions lets an in-flight write (still
+    // draining during axum's graceful shutdown) land in between, so the
+    // snapshot step could capture a version newer than what was just
+    // flushed, or — combined with a concurrent manual snapshot call — this
+    // step's own publish could race another caller's. `save_snapshot`'s
+    // per-process publish-version guard (`Engine::snapshot_publish_version`)
+    // defends against the resulting symptom regardless, but holding one
+    // lock across both steps here removes the actual gap that created it.
+    tracing::info!("Shutdown signal received — flushing pending events and saving final snapshot");
+    let result = tokio::task::spawn_blocking(move || {
+        let mut guard = state.blocking_write();
+        guard.flush_pending_events()?;
+        match &snapshot_path {
+            Some(path) => guard.save_snapshot(Some(path.as_path())).map(Some),
+            None => Ok(None),
+        }
     })
     .await;
-    match flush_result {
-        Ok(Ok(())) => tracing::info!("Pending events flushed"),
-        Ok(Err(e)) => tracing::error!("Flushing pending events failed: {:?}", e),
-        Err(e) => tracing::error!("Flush task panicked: {:?}", e),
-    }
-
-    if let Some(path) = snapshot_path {
-        tracing::info!(
-            "Shutdown signal received — saving final snapshot to {:?}",
-            path
-        );
-        match tokio::task::spawn_blocking(move || {
-            state.blocking_read().save_snapshot(Some(path.as_path()))
-        })
-        .await
-        {
-            Ok(Ok(_)) => tracing::info!("Final snapshot saved"),
-            Ok(Err(e)) => tracing::error!("Final snapshot failed (WAL still durable): {:?}", e),
-            Err(e) => tracing::error!("Final snapshot task panicked: {:?}", e),
-        }
+    match result {
+        Ok(Ok(Some(_))) => tracing::info!("Pending events flushed; final snapshot saved"),
+        Ok(Ok(None)) => tracing::info!("Pending events flushed (no snapshot path configured)"),
+        Ok(Err(e)) => tracing::error!(
+            "Shutdown flush/snapshot failed (WAL remains the durable source of truth): {:?}",
+            e
+        ),
+        Err(e) => tracing::error!("Shutdown flush/snapshot task panicked: {:?}", e),
     }
 }
 

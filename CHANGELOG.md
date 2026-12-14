@@ -6,6 +6,27 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Durability — standalone write-path fsync default (Phase 1 WP1)
+
+- **Fixed**: standalone writes were acknowledged `Ok(Committed)` before being durably fsynced —
+  `EventCommitter` buffered up to 64 single-event commits per fsync by default, with no
+  operator-facing tunable and no time-based backstop, so a crash could silently lose up to 100% of
+  writes since the last clean shutdown on a low-traffic deployment. The default fsync cadence is now
+  synchronous (every commit fsyncs before the response is sent); batch inserts and the cluster/Raft
+  path were already durable and are unaffected.
+- **Added**: `VALORI_WAL_FLUSH_EVERY` env var lets an operator explicitly opt into batched fsyncs for
+  throughput, with a new 1-second background flush backstop bounding the resulting exposure window.
+- **Fixed**: `save_snapshot` now publishes atomically (write to a sibling `.tmp` file, fsync, rename
+  over the target) — an interrupted snapshot write can no longer destroy the previously valid
+  snapshot.
+- **Fixed**: the periodic auto-snapshot task now flushes the write buffer under the same write lock
+  used to take the snapshot, preventing a snapshot from ever capturing state ahead of what's durably
+  on the WAL.
+- **Added**: `docs/DURABILITY.md` documents exactly what an acknowledged write guarantees, per
+  deployment mode and failure class.
+- See `PHASE_1_IMPLEMENTATION_TRACKER.md` for full scope, rationale, and deferred follow-ups (group
+  commit with deferred ack, snapshot-to-WAL-chain-head binding).
+
 ### CI
 
 - Fixed the `@valori/studio` build in clean CI checkouts by tracking the

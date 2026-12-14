@@ -32,7 +32,17 @@ pub type Result<T> = std::result::Result<T, CommitError>;
 /// Result of a commit operation
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitResult {
-    /// Event committed successfully
+    /// The event was applied to live state and logged. **Durability
+    /// depends on the committer's `flush_every` setting, not on this
+    /// variant alone**: under the default (`DEFAULT_FLUSH_EVERY = 1`,
+    /// synchronous), `Committed` is only ever returned after the covering
+    /// fsync has already completed, so it does mean durable. Under an
+    /// operator's explicit `with_flush_every(N > 1)` opt-in
+    /// (`VALORI_WAL_FLUSH_EVERY` at the node level), `Committed` can be
+    /// returned for an event still sitting in `write_buf`, not yet
+    /// fsynced — see `docs/DURABILITY.md`'s "Opt-in batching" section.
+    /// Never read this variant as "durably committed" without knowing
+    /// which configuration produced it.
     Committed,
 
     /// Event rolled back (failed before commit boundary)
@@ -72,10 +82,19 @@ impl ShadowExecutor {
 /// Default rotation threshold: 256 MiB.
 pub const DEFAULT_LOG_ROTATION_BYTES: u64 = 256 * 1024 * 1024;
 
-/// How many events to buffer before a forced fsync. Callers that need
-/// immediate durability (snapshot save, clean shutdown) must call
-/// `flush_pending()` explicitly. Default: 64 (one fsync per 64 inserts).
+/// Write-buffer capacity hint used when an operator opts into batched
+/// fsyncs via `with_flush_every`. Not the default flush cadence — see
+/// `DEFAULT_FLUSH_EVERY`.
 pub const DEFAULT_WRITE_BUFFER_SIZE: usize = 64;
+
+/// Default fsync cadence: every single commit. A buffered, multi-event
+/// default (the previous value was 64) let a caller be told `Committed`
+/// up to 63 events before any of them were durably on disk — a crash in
+/// that window silently lost acknowledged writes (WP1 durability fix).
+/// Operators who want to trade durability for throughput can opt into
+/// batching explicitly via `with_flush_every(n)` /
+/// `VALORI_WAL_FLUSH_EVERY` — see `docs/DURABILITY.md`.
+pub const DEFAULT_FLUSH_EVERY: usize = 1;
 
 pub struct EventCommitter {
     /// Event log writer (durable storage)
@@ -113,8 +132,8 @@ impl EventCommitter {
             journal,
             live_state,
             log_rotation_bytes: Some(DEFAULT_LOG_ROTATION_BYTES),
-            write_buf: Vec::with_capacity(DEFAULT_WRITE_BUFFER_SIZE),
-            flush_every: DEFAULT_WRITE_BUFFER_SIZE,
+            write_buf: Vec::with_capacity(DEFAULT_FLUSH_EVERY),
+            flush_every: DEFAULT_FLUSH_EVERY,
             storage_provider: None,
         }
     }
@@ -496,13 +515,15 @@ mod tests {
     }
 
     /// Regression test for the "buffered entry gets stamped with flush time,
-    /// not commit time" bug: `commit_event_ns` only buffers into
-    /// `write_buf` (default `flush_every` = 64), so a single commit does NOT
-    /// hit disk immediately. If the eventual flush re-reads the clock (the
-    /// old `append_batch` behavior), the persisted timestamp reflects when
-    /// the buffer happened to drain, not when the event was actually
-    /// committed — exactly what a real node does on `commit_event_ns` then
-    /// `flush_pending()` at graceful shutdown, possibly much later.
+    /// not commit time" bug: when an operator explicitly opts into batching
+    /// (`with_flush_every(N)`, N > 1 — the default is now 1/synchronous, see
+    /// `DEFAULT_FLUSH_EVERY`), `commit_event_ns` buffers into `write_buf`
+    /// instead of hitting disk immediately. If the eventual flush re-reads
+    /// the clock (the old `append_batch` behavior), the persisted timestamp
+    /// reflects when the buffer happened to drain, not when the event was
+    /// actually committed — this test explicitly opts into batching so it
+    /// still exercises that delayed-flush path, rather than degenerating
+    /// into a same-instant flush under the new synchronous default.
     #[test]
     fn buffered_commit_keeps_true_commit_time_even_when_flush_is_delayed() {
         let dir = tempdir().unwrap();
@@ -511,7 +532,8 @@ mod tests {
         let event_log = EventLogWriter::open(&log_path, Some(16)).unwrap();
         let journal = EventJournal::new();
         let live_state = KernelState::new();
-        let mut committer = EventCommitter::new(event_log, journal, live_state);
+        let mut committer =
+            EventCommitter::new(event_log, journal, live_state).with_flush_every(64);
 
         let commit_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -526,9 +548,10 @@ mod tests {
         };
         committer.commit_event(event).unwrap();
 
-        // The event is buffered, not yet flushed (flush_every defaults to
-        // 64) — simulate real wall-clock time passing before the eventual
-        // flush (e.g. graceful shutdown), same as a real deployment.
+        // The event is buffered, not yet flushed (flush_every explicitly
+        // set to 64 above) — simulate real wall-clock time passing before
+        // the eventual flush (e.g. graceful shutdown), same as a real
+        // deployment that has opted into batching.
         std::thread::sleep(std::time::Duration::from_secs(2));
         committer.flush_pending().unwrap();
 
@@ -596,6 +619,153 @@ mod tests {
         assert!(result.is_err(), "duplicate ID must be rejected");
         // Journal height is unchanged — the failed event was rolled back.
         assert_eq!(committer.journal().committed_height(), 1);
+    }
+
+    /// WP1.1: a single commit must be durable on disk BEFORE
+    /// `commit_event_ns` returns — no explicit `flush_pending()`/`flush_log()`
+    /// call, and no reliance on `Drop` (which would mask a real bug, since
+    /// `Drop::drop` also calls `flush_pending`). Re-opens the log file via a
+    /// fresh reader to prove the bytes are actually on disk, not just
+    /// resident in `write_buf`.
+    #[test]
+    fn single_commit_is_durable_before_returning() {
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+
+        let event_log = EventLogWriter::open(&log_path, Some(16)).unwrap();
+        let journal = EventJournal::new();
+        let live_state = KernelState::new();
+        let mut committer = EventCommitter::new(event_log, journal, live_state);
+
+        assert_eq!(
+            committer.flush_every, 1,
+            "default flush cadence must be synchronous (1), not batched"
+        );
+
+        let event = KernelEvent::InsertRecord {
+            id: RecordId(0),
+            vector: FxpVector::new_zeros(16),
+            metadata: None,
+            tag: 0,
+        };
+        committer.commit_event(event).unwrap();
+        assert!(
+            committer.write_buf.is_empty(),
+            "write buffer must already be flushed after a single default-config commit"
+        );
+
+        // Independently re-read the log from disk — a fresh reader, not the
+        // committer's own in-memory journal — to prove durability.
+        let (_state, _journal, count) =
+            crate::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(count, 1, "the committed event must already be on disk");
+    }
+
+    /// WP1.1: a low-volume workload (well under the old 64-event batch
+    /// threshold) must be fully recoverable after every commit, not just
+    /// after happening to cross a batch boundary.
+    #[test]
+    fn low_volume_workload_is_fully_recoverable_without_explicit_flush() {
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+
+        let event_log = EventLogWriter::open(&log_path, Some(16)).unwrap();
+        let journal = EventJournal::new();
+        let live_state = KernelState::new();
+        let mut committer = EventCommitter::new(event_log, journal, live_state);
+
+        for i in 0..5u32 {
+            let event = KernelEvent::InsertRecord {
+                id: RecordId(i),
+                vector: FxpVector::new_zeros(16),
+                metadata: None,
+                tag: 0,
+            };
+            committer.commit_event(event).unwrap();
+        }
+
+        let (state, _journal, count) =
+            crate::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(count, 5);
+        for i in 0..5u32 {
+            assert!(state.get_record(RecordId(i)).is_some());
+        }
+    }
+
+    /// Regression guard: `commit_batch`/`commit_batch_ns` must remain
+    /// durable-before-return independent of `flush_every` (it always calls
+    /// `append_batch_with_timestamps` directly, never through `write_buf`).
+    /// This was already true before the WP1 fix; this test pins it so a
+    /// future refactor can't quietly route batches through the buffered path.
+    #[test]
+    fn batch_commit_is_durable_before_returning() {
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+
+        let event_log = EventLogWriter::open(&log_path, Some(16)).unwrap();
+        let journal = EventJournal::new();
+        let live_state = KernelState::new();
+        let mut committer = EventCommitter::new(event_log, journal, live_state);
+
+        let events = vec![
+            KernelEvent::InsertRecord {
+                id: RecordId(0),
+                vector: FxpVector::new_zeros(16),
+                metadata: None,
+                tag: 0,
+            },
+            KernelEvent::InsertRecord {
+                id: RecordId(1),
+                vector: FxpVector::new_zeros(16),
+                metadata: None,
+                tag: 0,
+            },
+        ];
+        committer.commit_batch(events).unwrap();
+
+        let (_state, _journal, count) =
+            crate::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(count, 2, "both batched events must already be on disk");
+    }
+
+    /// An operator who explicitly opts into batching via `with_flush_every`
+    /// gets the throughput trade-off they asked for (events NOT durable
+    /// until the buffer fills or `flush_pending` is called) — this is the
+    /// documented, opt-in-only exception to the synchronous default.
+    #[test]
+    fn explicit_batching_opt_in_defers_durability_until_flush() {
+        let dir = tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+
+        let event_log = EventLogWriter::open(&log_path, Some(16)).unwrap();
+        let journal = EventJournal::new();
+        let live_state = KernelState::new();
+        let mut committer = EventCommitter::new(event_log, journal, live_state).with_flush_every(4);
+
+        for i in 0..3u32 {
+            let event = KernelEvent::InsertRecord {
+                id: RecordId(i),
+                vector: FxpVector::new_zeros(16),
+                metadata: None,
+                tag: 0,
+            };
+            committer.commit_event(event).unwrap();
+        }
+        // Buffer not yet full (3 < 4) — nothing durable on disk yet.
+        let (_state, _journal, count) =
+            crate::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(
+            count, 0,
+            "batched entries below the flush threshold stay buffered"
+        );
+
+        committer.flush_pending().unwrap();
+        let (_state, _journal, count) =
+            crate::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(
+            count, 3,
+            "explicit flush_pending must publish the whole buffer"
+        );
     }
 
     #[test]

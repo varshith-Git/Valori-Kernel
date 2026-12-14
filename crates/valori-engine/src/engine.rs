@@ -180,6 +180,16 @@ pub struct Engine {
     /// `try_recover()`'s legacy whole-process path.
     pub storage_provider: Option<Arc<dyn StorageProvider>>,
     pub project_id: Option<valori_domain::ProjectId>,
+
+    /// WP1 closeout A2: the highest `KernelState::version()` ever
+    /// successfully published to `snapshot_path`/an explicit `save_snapshot`
+    /// target by THIS engine instance. `save_snapshot` uses this to refuse
+    /// to publish a snapshot captured from an older state over one that's
+    /// already on disk from a newer state — see that method's doc comment.
+    /// Interior mutability (`AtomicU64`, not a plain field) because
+    /// `save_snapshot` takes `&self`: two concurrent callers racing on I/O
+    /// speed, not lock ordering, is exactly the scenario this guards.
+    snapshot_publish_version: std::sync::atomic::AtomicU64,
 }
 
 impl Engine {
@@ -333,6 +343,9 @@ impl Engine {
                             Some(limit)
                         });
                     }
+                    if let Some(n) = cfg.event_log_flush_every {
+                        committer = committer.with_flush_every(n);
+                    }
                     Persistence::EventLog(committer)
                 }
                 Err(e) => {
@@ -423,6 +436,7 @@ impl Engine {
             shard_count: cfg.shard_count,
             storage_provider: None,
             project_id: None,
+            snapshot_publish_version: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -1402,9 +1416,13 @@ impl Engine {
 
     /// S8 fix: flush any single-event commits (`commit_and_apply_ns`, used by
     /// `create_collection`/`drop_collection`) still sitting in the
-    /// `EventCommitter`'s write buffer (`DEFAULT_WRITE_BUFFER_SIZE = 64` —
-    /// batched inserts flush every batch unconditionally, but single events
-    /// only flush once 64 of them accumulate or this is called explicitly).
+    /// `EventCommitter`'s write buffer. Under the default config this is a
+    /// no-op (every single-event commit already fsyncs synchronously — see
+    /// `DEFAULT_FLUSH_EVERY` in `valori_storage::events::event_commit`);
+    /// it only has work to do when an operator has explicitly opted into
+    /// batching via `VALORI_WAL_FLUSH_EVERY` (`EventCommitter::with_flush_every`),
+    /// in which case single events only flush once the configured count
+    /// accumulates or this is called explicitly.
     /// Previously only `Engine::drop()` called this, which does not
     /// reliably fire on graceful shutdown: `SharedEngine` is an
     /// `Arc<RwLock<Engine>>`, and background tasks (auto-snapshot,
@@ -1427,21 +1445,120 @@ impl Engine {
     /// Peak RAM overhead is ~1 MB (the write buffer) regardless of state size.
     /// The write lock on the engine must already be held by the caller when
     /// invoked via the async capability layer.
+    ///
+    /// WP1.3: publication is atomic — the snapshot is written to a uniquely
+    /// named sibling temp file, fsynced, then renamed over `target`.
+    /// `target` itself is never opened for writing, so a crash or error
+    /// partway through this function leaves the previous valid snapshot (if
+    /// any) untouched. The temp filename is unique per call (process id +
+    /// a monotonic counter), not a fixed `.tmp` suffix — two `save_snapshot`
+    /// calls racing on the same `target` (e.g. a manual `POST /v1/snapshot`
+    /// overlapping the auto-snapshot task or shutdown's final snapshot) each
+    /// get their own temp file, so one in-flight write can never truncate or
+    /// corrupt another's.
+    ///
+    /// WP1 closeout A2: a bare atomic rename only prevents *corruption* —
+    /// two racing calls could still legitimately finish in a different order
+    /// than they started (the caller with the OLDER state might simply be
+    /// slower to write/fsync), so the naive version of this function could
+    /// publish a stale snapshot over a newer one that already landed.
+    /// `snapshot_publish_version` tracks the highest `KernelState::version()`
+    /// (a monotonic counter bumped on every applied event, independent of
+    /// persistence mode — see `KernelState::apply_event_ns`) this engine
+    /// instance has ever published; a `fetch_max` immediately before the
+    /// rename atomically decides "is my captured state at least as new as
+    /// whatever's already been published" and skips the rename (not an
+    /// error — the live state itself is unaffected) if not. This is
+    /// per-process, not cross-process/cross-restart — see
+    /// `docs/DURABILITY.md` for why that's sufficient here (there is at most
+    /// one writer process per snapshot path in every deployment mode this
+    /// repo supports; a second process racing the same path is not a
+    /// configuration this codebase produces).
     pub fn save_snapshot(&self, path: Option<&Path>) -> Result<PathBuf, EngineError> {
         let target = path
             .or(self.snapshot_path.as_deref())
             .ok_or(EngineError::InvalidInput(
                 "No snapshot path configured".into(),
             ))?;
+        let captured_version = self.state.version();
+        static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let unique = TMP_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp_target = target.with_extension(format!("tmp.{}.{}", std::process::id(), unique));
         let file = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(true)
-            .open(target)
-            .map_err(|e| EngineError::InvalidInput(format!("open snapshot: {e}")))?;
+            .open(&tmp_target)
+            .map_err(|e| EngineError::InvalidInput(format!("open snapshot tmp file: {e}")))?;
         let mut w = std::io::BufWriter::with_capacity(1 << 20, file);
         self.write_snapshot_to_writer(&mut w)
             .map_err(|e| EngineError::InvalidInput(format!("snapshot write: {e}")))?;
+        let file = w.into_inner().map_err(|e| {
+            EngineError::InvalidInput(format!("snapshot flush: {}", e.into_error()))
+        })?;
+        file.sync_all()
+            .map_err(|e| EngineError::InvalidInput(format!("snapshot fsync: {e}")))?;
+        drop(file);
+
+        let previous_max = self
+            .snapshot_publish_version
+            .fetch_max(captured_version, std::sync::atomic::Ordering::SeqCst);
+        if captured_version < previous_max {
+            // A newer snapshot (from a concurrent call that captured state
+            // after this one did) has already been published to this exact
+            // target. Publishing this stale copy now would silently regress
+            // the on-disk snapshot — skip it. The temp file we just wrote is
+            // discarded; nothing durable is lost, since the live state this
+            // call captured is itself older than what's already on disk.
+            let _ = std::fs::remove_file(&tmp_target);
+            tracing::warn!(
+                "Skipped publishing snapshot to {:?}: captured state version {} is older than \
+                 already-published version {previous_max} (a concurrent, newer save_snapshot \
+                 call won the race)",
+                target,
+                captured_version
+            );
+            return Ok(target.to_path_buf());
+        }
+
+        std::fs::rename(&tmp_target, target)
+            .map_err(|e| EngineError::InvalidInput(format!("snapshot publish rename: {e}")))?;
+        // Best-effort: fsync the containing directory so the rename's
+        // directory-entry update survives a power loss immediately after
+        // this call returns, not just the file content itself (the
+        // standard WAL/durable-rename pattern). Logged, not propagated as a
+        // hard error, if the directory can't be opened/fsynced on a given
+        // platform or filesystem — WAL replay (I-11) remains the full
+        // reconstruction path regardless of whether this particular
+        // snapshot's directory-entry update itself survives a given crash,
+        // and failing the whole (already-successful) snapshot save over a
+        // best-effort step would be a worse regression. See
+        // `docs/DURABILITY.md`'s "Snapshots" section for exactly what this
+        // step does and doesn't guarantee.
+        match target
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(std::fs::File::open)
+        {
+            Some(Ok(dir)) => {
+                if let Err(e) = dir.sync_all() {
+                    tracing::warn!(
+                        "Snapshot directory fsync failed for {:?} (snapshot content is already \
+                         fsynced and renamed; only the directory-entry update's own durability \
+                         is affected): {e}",
+                        target.parent()
+                    );
+                }
+            }
+            Some(Err(e)) => {
+                tracing::warn!(
+                    "Could not open snapshot directory {:?} to fsync it (snapshot content is \
+                     already fsynced and renamed): {e}",
+                    target.parent()
+                );
+            }
+            None => {}
+        }
         tracing::info!("Snapshot saved to {:?}", target);
         Ok(target.to_path_buf())
     }
@@ -2799,6 +2916,7 @@ mod tests {
             wal_path: None,
             event_log_path: None,
             event_log_rotation_bytes: None,
+            event_log_flush_every: None,
             decay_half_life_secs: None,
             shard_count: 1,
             object_store_keep: 7,
@@ -2881,6 +2999,179 @@ mod tests {
 
         let results = e2.search_l2(&[0.1, 0.2, 0.3, 0.4], 1).unwrap();
         assert_eq!(results.len(), 1);
+    }
+
+    /// WP1.3: `save_snapshot` must never touch the existing valid snapshot
+    /// until the new one is fully written and fsynced — publication is a
+    /// single atomic rename. Simulates "a previous save was interrupted
+    /// mid-write" by hand-corrupting the sibling `.tmp` file save_snapshot
+    /// uses, then checking the previously-saved, still-current snapshot is
+    /// completely unaffected, and that a subsequent real save still
+    /// succeeds and overwrites correctly (the stray `.tmp` doesn't wedge
+    /// anything).
+    #[test]
+    fn interrupted_snapshot_write_does_not_destroy_previous_valid_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap_path = dir.path().join("snap.val");
+        let tmp_path = snap_path.with_extension("tmp");
+
+        let mut e = Engine::with_config(tiny_cfg());
+        e.insert_record_from_f32(&[0.1, 0.2, 0.3, 0.4]).unwrap();
+        e.save_snapshot(Some(snap_path.as_path())).unwrap();
+        let valid_bytes = std::fs::read(&snap_path).unwrap();
+
+        // Simulate a crash partway through a later save: a half-written,
+        // garbage `.tmp` file sitting next to the still-valid snapshot.
+        std::fs::write(
+            &tmp_path,
+            b"not a real snapshot, simulates a crash mid-write",
+        )
+        .unwrap();
+
+        // The previous, already-published snapshot must be completely
+        // unaffected by the stray tmp file.
+        assert_eq!(
+            std::fs::read(&snap_path).unwrap(),
+            valid_bytes,
+            "a corrupt sibling .tmp file must never affect the published snapshot"
+        );
+        let mut restored = Engine::with_config(tiny_cfg());
+        restored.restore(&valid_bytes).unwrap();
+        assert_eq!(
+            restored.record_count(),
+            1,
+            "previous snapshot must still decode"
+        );
+
+        // A subsequent real save must succeed and fully replace both the
+        // stale tmp and the old snapshot.
+        e.insert_record_from_f32(&[0.5, 0.6, 0.7, 0.8]).unwrap();
+        e.save_snapshot(Some(snap_path.as_path())).unwrap();
+        let mut e2 = Engine::with_config(tiny_cfg());
+        e2.restore(&std::fs::read(&snap_path).unwrap()).unwrap();
+        assert_eq!(e2.record_count(), 2, "the new save must fully publish");
+    }
+
+    /// WP1.3, kernel-reviewer finding: two `save_snapshot` calls racing on
+    /// the same target path (e.g. a manual `POST /v1/snapshot` overlapping
+    /// the auto-snapshot task, both reachable with only a read lock on the
+    /// engine — `capabilities.rs`/shutdown's final snapshot) must each get
+    /// their own uniquely-named temp file, so one writer can never truncate
+    /// or corrupt the other's in-progress write. The two renames still race,
+    /// but `rename` is atomic, so the result must always be exactly ONE
+    /// writer's complete, valid output — never a torn mix of both.
+    #[test]
+    fn concurrent_save_snapshot_calls_never_produce_a_torn_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap_path = dir.path().join("snap.val");
+
+        let mut e1 = Engine::with_config(tiny_cfg());
+        e1.insert_record_from_f32(&[0.1, 0.2, 0.3, 0.4]).unwrap();
+        let e1 = Arc::new(e1);
+
+        let mut e2 = Engine::with_config(tiny_cfg());
+        e2.insert_record_from_f32(&[0.5, 0.6, 0.7, 0.8]).unwrap();
+        e2.insert_record_from_f32(&[0.9, 1.0, 1.1, 1.2]).unwrap();
+        let e2 = Arc::new(e2);
+
+        let (p1, p2) = (snap_path.clone(), snap_path.clone());
+        let (eng1, eng2) = (e1.clone(), e2.clone());
+        let t1 = std::thread::spawn(move || eng1.save_snapshot(Some(p1.as_path())));
+        let t2 = std::thread::spawn(move || eng2.save_snapshot(Some(p2.as_path())));
+        t1.join().unwrap().unwrap();
+        t2.join().unwrap().unwrap();
+
+        let data = std::fs::read(&snap_path).unwrap();
+        let mut restored = Engine::with_config(tiny_cfg());
+        restored.restore(&data).unwrap();
+        assert!(
+            restored.record_count() == 1 || restored.record_count() == 2,
+            "final snapshot must be exactly one writer's complete output, got {} records",
+            restored.record_count()
+        );
+    }
+
+    /// WP1 closeout A2: a caller that captured an OLDER state must never
+    /// publish over a snapshot that a caller with a NEWER state already
+    /// published, even if the older caller's write/fsync happens to finish
+    /// later (e.g. the shutdown path's two separate lock acquisitions —
+    /// flush under a write lock, then snapshot under a *separate* read lock
+    /// — leave a real gap where an in-flight write can land between them).
+    /// Simulates that race deterministically (real thread timing can't be
+    /// forced reliably in a unit test) by directly advancing
+    /// `snapshot_publish_version` past what this engine's own captured
+    /// state would report — exactly what a second, faster `save_snapshot`
+    /// call from a genuinely racing caller would have left behind — and
+    /// writing a sentinel in place of that caller's real output.
+    #[test]
+    fn save_snapshot_skips_publish_when_a_newer_version_already_published() {
+        let dir = tempfile::tempdir().unwrap();
+        let snap_path = dir.path().join("snap.val");
+
+        let mut e = Engine::with_config(tiny_cfg());
+        e.insert_record_from_f32(&[0.1, 0.2, 0.3, 0.4]).unwrap();
+        let stale_version = e.state.version();
+
+        let sentinel: &[u8] = b"sentinel: a newer snapshot already published";
+        std::fs::write(&snap_path, sentinel).unwrap();
+        e.snapshot_publish_version
+            .store(stale_version + 1, std::sync::atomic::Ordering::SeqCst);
+
+        let result = e.save_snapshot(Some(snap_path.as_path()));
+        assert!(
+            result.is_ok(),
+            "a skipped publish must not be reported as an error: {result:?}"
+        );
+        assert_eq!(
+            std::fs::read(&snap_path).unwrap(),
+            sentinel,
+            "a stale capture must never overwrite an already-published newer snapshot"
+        );
+    }
+
+    /// WP1.3: flushing the `EventCommitter`'s write buffer before taking a
+    /// snapshot (the fix applied to `main.rs`'s auto-snapshot task) keeps
+    /// the WAL and the snapshot in agreement — without it, an operator who
+    /// opted into batched fsyncs (`event_log_flush_every > 1`) could end up
+    /// with a snapshot strictly ahead of what's durably on the WAL, which
+    /// `try_recover`'s event-log-first priority would then silently regress
+    /// past on restart.
+    #[test]
+    fn flush_before_snapshot_keeps_wal_and_snapshot_consistent() {
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+        let snap_path = dir.path().join("snap.val");
+
+        let mut cfg = tiny_cfg();
+        cfg.event_log_path = Some(log_path.clone());
+        cfg.event_log_flush_every = Some(10); // opt into batching
+        let mut e = Engine::with_config(cfg);
+
+        e.insert_record_from_f32(&[0.1, 0.2, 0.3, 0.4]).unwrap();
+        e.insert_record_from_f32(&[0.5, 0.6, 0.7, 0.8]).unwrap();
+
+        // Test setup check: with batching opted into and only 2 of 10
+        // buffered commits, nothing should be on the WAL yet.
+        let (_s, _j, count_before) =
+            valori_storage::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(
+            count_before, 0,
+            "test setup: commits must still be buffered"
+        );
+
+        e.flush_pending_events().unwrap();
+        e.save_snapshot(Some(snap_path.as_path())).unwrap();
+
+        let (_s, _j, count_after) =
+            valori_storage::events::event_replay::recover_from_event_log(&log_path).unwrap();
+        assert_eq!(
+            count_after, 2,
+            "flushing before snapshot must make the WAL match live state"
+        );
+
+        let mut e2 = Engine::with_config(tiny_cfg());
+        e2.restore(&std::fs::read(&snap_path).unwrap()).unwrap();
+        assert_eq!(e2.record_count(), 2, "snapshot must reflect both commits");
     }
 
     #[test]

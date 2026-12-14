@@ -293,10 +293,23 @@ impl KernelCapability for EngineKernelCapability {
         path: Option<&str>,
     ) -> Result<String, EffectError> {
         use valori_kernel::snapshot::blake3::hash_state_blake3;
-        // Stream directly to disk under the read lock — no intermediate Vec<u8>.
-        // Total write-blocking time is I/O-bound (~disk speed) rather than
-        // memory-copy-bound, cutting peak RAM from 2× snapshot size to ~1 MB.
-        let eng = self.engine.read().await;
+        // WP1 closeout A4: must take the WRITE lock and flush the
+        // EventCommitter's buffer BEFORE snapshotting (not just a read
+        // lock + save, which is what this handler did before), for the
+        // same reason as main.rs's auto-snapshot task (WP1.3): under the
+        // default synchronous flush cadence this flush is a no-op, but
+        // under an operator's explicit VALORI_WAL_FLUSH_EVERY > 1 opt-in,
+        // a read-locked save here could capture live state ahead of what's
+        // durably on the WAL — exactly the snapshot-ahead-of-WAL
+        // inconsistency WP1.3 fixed for the periodic task but missed for
+        // this manual (`POST /v1/snapshot`) path. `save_snapshot` itself
+        // only needs `&self`, but flushing needs `&mut`, so this takes the
+        // write lock for both steps in one critical section rather than
+        // two separate acquisitions (which would reopen the exact race
+        // WP1-closeout A2 fixed for the shutdown path).
+        let mut eng = self.engine.write().await;
+        eng.flush_pending_events()
+            .map_err(|e| EffectError::Dispatch(format!("flush before snapshot: {e}")))?;
         let hash: String = hash_state_blake3(&eng.state)
             .iter()
             .map(|b| format!("{:02x}", b))

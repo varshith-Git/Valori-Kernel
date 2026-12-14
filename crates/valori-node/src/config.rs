@@ -60,6 +60,13 @@ pub struct NodeConfig {
     // Trigger an audit log rotation after this many bytes.
     pub event_log_rotation_bytes: Option<u64>,
 
+    // Env: VALORI_WAL_FLUSH_EVERY — opt-in batched-fsync cadence (events
+    // buffered before a forced flush). Absent = safe default: fsync every
+    // single commit (see `docs/DURABILITY.md`). Trades durability for
+    // throughput; a 1-second background backstop bounds the exposure
+    // window for anyone who sets this.
+    pub event_log_flush_every: Option<usize>,
+
     /// Deprecated: use snapshot_every_events / snapshot_every_bytes instead.
     /// Retained for backward compatibility; triggers a startup warning if set
     /// without the new cadence knobs. Will be removed in Phase 3.
@@ -205,6 +212,7 @@ impl std::fmt::Debug for NodeConfig {
             .field("wal_path", &self.wal_path)
             .field("event_log_path", &self.event_log_path)
             .field("event_log_rotation_bytes", &self.event_log_rotation_bytes)
+            .field("event_log_flush_every", &self.event_log_flush_every)
             .field(
                 "auto_snapshot_interval_secs",
                 &self.auto_snapshot_interval_secs,
@@ -389,6 +397,10 @@ impl Default for NodeConfig {
             .ok()
             .and_then(|v| v.parse::<u64>().ok());
 
+        let event_log_flush_every = std::env::var("VALORI_WAL_FLUSH_EVERY")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok());
+
         let storage_root = std::env::var("VALORI_STORAGE_ROOT").ok().map(PathBuf::from);
         let project_id = std::env::var("VALORI_PROJECT_ID")
             .ok()
@@ -405,6 +417,7 @@ impl Default for NodeConfig {
             wal_path,
             event_log_path,
             event_log_rotation_bytes,
+            event_log_flush_every,
             storage_root,
             project_id,
             project_name,

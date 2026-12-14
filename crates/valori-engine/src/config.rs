@@ -109,6 +109,11 @@ pub struct EngineConfig {
     pub wal_path: Option<PathBuf>,
     pub event_log_path: Option<PathBuf>,
     pub event_log_rotation_bytes: Option<u64>,
+    /// Opt-in batched-fsync cadence (events to buffer before a forced
+    /// flush). `None` keeps the safe default of 1 (fsync every commit —
+    /// see `valori_storage::events::event_commit::DEFAULT_FLUSH_EVERY`).
+    /// Set via `VALORI_WAL_FLUSH_EVERY`; trades durability for throughput.
+    pub event_log_flush_every: Option<usize>,
 
     // ── Feature knobs ─────────────────────────────────────────────────────────
     pub decay_half_life_secs: Option<u64>,
