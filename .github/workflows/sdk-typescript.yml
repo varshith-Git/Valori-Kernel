@@ -124,6 +124,7 @@ jobs:
       # afterwards. The Python workflow calls the same script, so both SDKs
       # meet an identically configured server.
       - name: Run the integration suite against a real node
+        working-directory: .
         env:
           VALORI_TEST_DIM: "8"
         run: ./scripts/sdk-integration-node.sh npm test --prefix sdk/typescript
