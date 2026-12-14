@@ -1543,15 +1543,13 @@ mod tests {
         /// BFS visited-set dedup path to actually do work.
         fn build_cyclic(n: u32) -> KernelState {
             let mut s = build_fanout(n, 3);
-            let mut eid = s.edge_count() as u32;
-            for i in (7..n).step_by(7) {
+            for (eid, i) in (s.edge_count() as u32..).zip((7..n).step_by(7)) {
                 let _ = s.apply_event(&KernelEvent::CreateEdge {
                     id: EdgeId(eid),
                     from: NodeId(i),
                     to: NodeId(i - 7),
                     kind: EdgeKind::Relation,
                 });
-                eid += 1;
             }
             s
         }
