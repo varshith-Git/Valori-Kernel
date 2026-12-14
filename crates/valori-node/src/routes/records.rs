@@ -15,6 +15,7 @@ use axum::Json;
 use std::sync::Arc;
 
 use crate::api::{DeleteRecordRequest, DeleteRecordResponse};
+use crate::api_keys::AuthContext;
 
 /// Outcome of a committed delete, with everything the shared handler needs
 /// to emit the receipt.
@@ -35,19 +36,33 @@ pub trait RecordOps: Send + Sync {
     async fn delete(&self, ns: u16, id: u32, soft: bool) -> Result<DeletedRecord, Response>;
 }
 
-async fn resolve<O: RecordOps>(ops: &O, collection: Option<&str>) -> Result<u16, Response> {
-    ops.resolve_collection(collection)
+async fn resolve<O: RecordOps>(
+    ops: &O,
+    ctx: &AuthContext,
+    collection: Option<&str>,
+) -> Result<u16, Response> {
+    let ns = ops
+        .resolve_collection(collection)
         .await
-        .ok_or_else(|| crate::error_codes::collection_not_found(collection))
+        .ok_or_else(|| crate::error_codes::collection_not_found(collection))?;
+    let authorized = match collection {
+        Some(name) => ctx.authorize_collection(name),
+        None => ctx.authorize_collection_omitted(),
+    };
+    authorized.map_err(|status| {
+        (status, Json(serde_json::json!({ "error": "forbidden" }))).into_response()
+    })?;
+    Ok(ns)
 }
 
 pub async fn delete_record<O: RecordOps>(
     ops: &O,
+    ctx: &AuthContext,
     receipts: &Arc<valori_effect::ReceiptStore>,
     req: DeleteRecordRequest,
     soft: bool,
 ) -> Result<Json<DeleteRecordResponse>, Response> {
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let d = ops.delete(ns, req.id, soft).await?;
     {
         use valori_planner::operation::{OperationInputs, OperationKind};

@@ -837,6 +837,7 @@ fn scope_derivation_matches_the_documented_contract() {
         (Method::POST, "/v1/namespaces", ApiScope::ReadWrite),
         (Method::GET, "/v1/keys", ApiScope::Admin),
         (Method::POST, "/v1/storage/snapshots", ApiScope::Admin),
+        (Method::DELETE, "/v1/storage/project-data", ApiScope::Admin),
     ];
 
     for (method, path, expected) in cases {

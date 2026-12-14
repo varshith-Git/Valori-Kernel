@@ -28,6 +28,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
+use valori_storage::object_store::ProjectDataDeletionMarker;
 
 #[cfg(feature = "utoipa")]
 #[allow(unused_imports)]
@@ -130,6 +131,7 @@ struct DataPlaneState {
     /// unset — the `/v1/storage/*` handlers then 400 with the same message
     /// the standalone path uses.
     object_store: Option<Arc<crate::object_store::ObjectStoreBackend>>,
+    project_id: Option<valori_domain::ProjectId>,
     /// Phase 3.6: per-node AES-256-GCM vault. DEKs are not Raft-replicated;
     /// each node holds only the keys for records it encrypted.
     vault: Arc<dyn KeyVault + Send + Sync>,
@@ -725,10 +727,14 @@ fn make_cors_layer() -> Option<CorsLayer> {
 
 async fn cluster_auth_guard(
     Extension(auth): Extension<Arc<AuthState>>,
-    req: AxumRequest,
+    mut req: AxumRequest,
     next: Next,
 ) -> Result<axum::response::Response, StatusCode> {
     if !auth.has_any_auth() {
+        // WP2 B3: same unrestricted-by-default AuthContext as the
+        // standalone guard — see auth_guard_v2's matching comment.
+        req.extensions_mut()
+            .insert(crate::api_keys::AuthContext::Unauthenticated);
         return Ok(next.run(req).await);
     }
     let path = req.uri().path().to_string();
@@ -745,16 +751,36 @@ async fn cluster_auth_guard(
         return Err(StatusCode::UNAUTHORIZED);
     };
 
+    let project_id_header = req
+        .headers()
+        .get("x-valori-project-id")
+        .and_then(|v| v.to_str().ok());
+
     if let Some(record) = auth.key_store.lookup(token) {
-        if record.scope.satisfies(&required) {
+        if record.permits_route(&method, &path)
+            && record.permits_project(project_id_header)
+            && record.scope.satisfies(&required)
+        {
+            // WP2 B3: see auth_guard_v2's matching comment — the ONLY
+            // place in the cluster router that constructs this variant.
+            req.extensions_mut()
+                .insert(crate::api_keys::AuthContext::ApiKey(std::sync::Arc::new(
+                    record,
+                )));
             return Ok(next.run(req).await);
         }
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    if method == axum::http::Method::DELETE && path == "/v1/storage/project-data" {
         return Err(StatusCode::FORBIDDEN);
     }
 
     if let Some(ref legacy) = auth.legacy_token {
         use subtle::ConstantTimeEq;
         if token.as_bytes().ct_eq(legacy.as_bytes()).into() {
+            req.extensions_mut()
+                .insert(crate::api_keys::AuthContext::LegacyToken);
             return Ok(next.run(req).await);
         }
     }
@@ -768,11 +794,22 @@ pub fn build_cluster_router(
     audit: Option<Arc<std::sync::Mutex<EventLogWriter>>>,
 ) -> Router {
     let cfg = crate::config::NodeConfig::default();
+    // WP2 B8: this used to hardcode `None` regardless of `VALORI_KEYS_PATH`,
+    // so every cluster-node API key was lost on that node's own next
+    // restart — strictly worse than the already-documented "not replicated
+    // across nodes" limitation, since it meant "not even durable on the one
+    // node that created it." Passing `cfg.keys_path` here matches the
+    // standalone path's behavior (`main.rs`'s real entrypoint) exactly: a
+    // key now survives a restart of the node that created it, same as
+    // standalone; it is still not visible to any OTHER cluster node — see
+    // `docs/AUTHORIZATION.md`'s "Cluster behavior" section for the full,
+    // explicit limitation and why replicating it further is out of scope
+    // for a single-VM deployment.
     build_cluster_router_with_keys(
         handle,
         audit,
         cfg.auth_token.clone(),
-        Arc::new(KeyStore::new(None)),
+        Arc::new(KeyStore::new(cfg.keys_path.clone())),
         &cfg,
         Arc::new(valori_effect::ReceiptStore::new(256)),
     )
@@ -805,6 +842,7 @@ pub fn build_cluster_router_with_keys(
         shard_event_log_paths,
         readiness: Arc::new(ReadinessGate::new(handle.startup_committed_index)),
         object_store: crate::object_store::ObjectStoreBackend::from_env(),
+        project_id: node_cfg.project_id,
         vault: {
             use crate::crypto_vault::AesGcmVault;
             Arc::new(AesGcmVault::in_memory())
@@ -970,7 +1008,11 @@ pub fn build_cluster_router_with_keys(
         )
         .route("/v1/storage/manifest", get(cluster_get_manifest))
         .route("/v1/storage/wal", get(cluster_list_remote_wal))
-        .route("/v1/storage/wal/archive", post(cluster_archive_wal_segment));
+        .route("/v1/storage/wal/archive", post(cluster_archive_wal_segment))
+        .route(
+            "/v1/storage/project-data",
+            delete(cluster_delete_project_data),
+        );
 
     // ── Deprecated legacy routes ──────────────────────────────────────────────
     let legacy = Router::new()
@@ -1189,22 +1231,25 @@ impl crate::routes::collections::CollectionOps for DataPlaneState {
 
 async fn create_collection_handler(
     State(s): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<crate::api::CreateCollectionRequest>,
 ) -> Result<Json<crate::api::CreateCollectionResponse>, Response> {
-    crate::routes::collections::create_collection(&s, payload).await
+    crate::routes::collections::create_collection(&s, &ctx, payload).await
 }
 
 async fn list_collections_handler(
     State(s): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Json<crate::api::ListCollectionsResponse> {
-    crate::routes::collections::list_collections(&s).await
+    crate::routes::collections::list_collections(&s, &ctx).await
 }
 
 async fn drop_collection_handler(
     State(s): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Path(name): Path<String>,
 ) -> Result<StatusCode, Response> {
-    crate::routes::collections::drop_collection(&s, &name).await
+    crate::routes::collections::drop_collection(&s, &ctx, &name).await
 }
 
 async fn health(State(state): State<DataPlaneState>) -> Response {
@@ -1361,9 +1406,16 @@ fn not_leader_response(leader_node: Option<&valori_consensus::ValoriNode>) -> Re
 
 async fn insert_record(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<InsertRequest>,
 ) -> Response {
+    if ctx
+        .authorize_collection_opt(req.collection.as_deref())
+        .is_err()
+    {
+        return crate::error_codes::forbidden();
+    }
     let fxp_values: Vec<i32> = req
         .values
         .iter()
@@ -1654,6 +1706,7 @@ fn shard_search_ns(
 
 async fn search(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<SearchRequest>,
 ) -> Response {
@@ -1669,6 +1722,12 @@ async fn search(
             })),
         )
             .into_response();
+    }
+    if ctx
+        .authorize_collection_opt(req.collection.as_deref())
+        .is_err()
+    {
+        return crate::error_codes::forbidden();
     }
 
     // Startup readiness gate (B13): never serve from a state machine that is
@@ -1960,11 +2019,22 @@ async fn search(
 /// BM25 / graph reranking are excluded (see `routes/query_planner.rs`).
 async fn cluster_multi_search(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<crate::api::MultiSearchRequest>,
 ) -> Response {
     use crate::routes::query_planner::{
         check_compatibility, merge_top_k, CollectionHits, MAX_MULTI_COLLECTIONS, MAX_MULTI_SEARCH_K,
     };
+
+    // WP2 B9: see server.rs::multi_search's matching comment — reject the
+    // whole request if any named collection is outside the key's scope.
+    if payload
+        .collections
+        .iter()
+        .any(|name| ctx.authorize_collection(name).is_err())
+    {
+        return crate::error_codes::forbidden();
+    }
 
     // ── Input validation ──────────────────────────────────────────────────────
     if payload.collections.is_empty() {
@@ -2443,25 +2513,30 @@ impl crate::routes::records::RecordOps for DataPlaneState {
 
 async fn delete_record(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<crate::api::DeleteRecordRequest>,
 ) -> Result<Json<crate::api::DeleteRecordResponse>, Response> {
-    crate::routes::records::delete_record(&state, &receipts, req, false).await
+    crate::routes::records::delete_record(&state, &ctx, &receipts, req, false).await
 }
 
 async fn soft_delete_record(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<crate::api::DeleteRecordRequest>,
 ) -> Result<Json<crate::api::DeleteRecordResponse>, Response> {
-    crate::routes::records::delete_record(&state, &receipts, req, true).await
+    crate::routes::records::delete_record(&state, &ctx, &receipts, req, true).await
 }
 
 async fn get_record_by_id(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<serde_json::Value>, Response> {
+    ctx.authorize_collection_opt(q.collection.as_deref())
+        .map_err(|_| crate::error_codes::forbidden())?;
     let ns = match state.sm.resolve_namespace(q.collection.as_deref()).await {
         Some(ns) => ns,
         None => {
@@ -2507,10 +2582,13 @@ async fn get_record_by_id(
 
 async fn update_record_metadata(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Response> {
+    ctx.authorize_collection_opt(q.collection.as_deref())
+        .map_err(|_| crate::error_codes::forbidden())?;
     let ns = match state.sm.resolve_namespace(q.collection.as_deref()).await {
         Some(ns) => ns,
         None => {
@@ -2581,9 +2659,16 @@ struct BatchInsertRequest {
 
 async fn batch_insert(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<BatchInsertRequest>,
 ) -> Response {
+    if ctx
+        .authorize_collection_opt(req.collection.as_deref())
+        .is_err()
+    {
+        return crate::error_codes::forbidden();
+    }
     let ns_id = match state.sm.resolve_namespace(req.collection.as_deref()).await {
         Some(id) => id,
         None => {
@@ -2738,7 +2823,13 @@ async fn usage(State(state): State<DataPlaneState>) -> Response {
         .into_response()
 }
 
-async fn state_proof(State(state): State<DataPlaneState>) -> Response {
+async fn state_proof(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let hash = state.sm.state_hash().await;
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
     (
@@ -2799,7 +2890,13 @@ async fn cluster_proof(State(state): State<DataPlaneState>) -> Response {
 // standalone `/v1/proof/event-log` endpoint. The hash covers the raw bytes of
 // the current live segment — sealed archive segments are not included.
 
-async fn event_log_proof(State(state): State<DataPlaneState>) -> Response {
+async fn event_log_proof(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     if state.shard_event_log_paths.is_empty() {
         return (
             StatusCode::NOT_FOUND,
@@ -3058,9 +3155,10 @@ impl crate::routes::graph::GraphOps for DataPlaneState {
 
 async fn create_graph_node(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<crate::api::CreateNodeRequest>,
 ) -> Result<Json<crate::api::CreateNodeResponse>, Response> {
-    crate::routes::graph::create_node(&state, req).await
+    crate::routes::graph::create_node(&state, &ctx, req).await
 }
 
 // ── Graph — get / delete node ─────────────────────────────────────────────────
@@ -3072,37 +3170,41 @@ async fn create_graph_node(
 
 async fn get_graph_node(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Path(id): Path<u32>,
     axum::extract::Query(q): axum::extract::Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<crate::api::GetNodeResponse>, Response> {
-    crate::routes::graph::get_node(&state, id, q).await
+    crate::routes::graph::get_node(&state, &ctx, id, q).await
 }
 
 async fn delete_graph_node(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Path(id): Path<u32>,
     axum::extract::Query(q): axum::extract::Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<crate::api::DeleteNodeResponse>, Response> {
-    crate::routes::graph::delete_node(&state, id, q).await
+    crate::routes::graph::delete_node(&state, &ctx, id, q).await
 }
 
 // ── Graph — create edge ───────────────────────────────────────────────────────
 
 async fn create_graph_edge(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<crate::api::CreateEdgeRequest>,
 ) -> Result<Json<crate::api::CreateEdgeResponse>, Response> {
-    crate::routes::graph::create_edge(&state, req).await
+    crate::routes::graph::create_edge(&state, &ctx, req).await
 }
 
 // ── Graph — get outgoing edges ────────────────────────────────────────────────
 
 async fn get_graph_edges(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Path(id): Path<u32>,
     axum::extract::Query(q): axum::extract::Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<crate::api::GetEdgesResponse>, Response> {
-    crate::routes::graph::get_edges(&state, id, q).await
+    crate::routes::graph::get_edges(&state, &ctx, id, q).await
 }
 
 // ── Graph — BFS subgraph ──────────────────────────────────────────────────────
@@ -3113,18 +3215,20 @@ fn default_subgraph_depth() -> u32 {
 
 async fn get_graph_subgraph(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Query(q): axum::extract::Query<crate::routes::graph::SubgraphQuery>,
 ) -> Result<Json<serde_json::Value>, Response> {
-    crate::routes::graph::get_subgraph(&state, q).await
+    crate::routes::graph::get_subgraph(&state, &ctx, q).await
 }
 
 // ── G1.1 — deterministic graph query primitives ─────────────────────────────
 
 async fn get_graph_query(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Query(q): axum::extract::Query<crate::routes::graph::GraphQueryParams>,
 ) -> Result<Json<crate::api::GraphQueryResponse>, Response> {
-    crate::routes::graph::query(&state, q).await
+    crate::routes::graph::query(&state, &ctx, q).await
 }
 
 // ── Phase 3.15: native GraphRAG (cluster) — KNN + subgraph in one snapshot ────
@@ -3179,6 +3283,7 @@ fn default_cluster_reverse_parent_of() -> bool {
 
 async fn cluster_graphrag(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(caps): axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     axum::Extension(task_reg): axum::Extension<Arc<crate::runner::TaskRegistry>>,
     Json(req): Json<ClusterGraphRagRequest>,
@@ -3195,6 +3300,12 @@ async fn cluster_graphrag(
 
     if let Err(resp) = state.readiness.check(&state.raft) {
         return resp;
+    }
+    if ctx
+        .authorize_collection_opt(req.collection.as_deref())
+        .is_err()
+    {
+        return crate::error_codes::forbidden();
     }
 
     let ns_id = match state.sm.resolve_namespace(req.collection.as_deref()).await {
@@ -3322,7 +3433,13 @@ struct ClusterCreateKeyRequest {
     #[serde(default = "default_cluster_scope")]
     scope: ApiScope,
     collection: Option<String>,
+    /// WP2 B2/B6: see `server.rs::CreateKeyRequest`'s matching field.
+    #[serde(default)]
+    collections: Option<Vec<String>>,
     description: Option<String>,
+    ttl_seconds: Option<u64>,
+    restricted_to_route: Option<String>,
+    restricted_to_project_id: Option<String>,
 }
 
 fn default_cluster_scope() -> ApiScope {
@@ -3331,12 +3448,24 @@ fn default_cluster_scope() -> ApiScope {
 
 async fn cluster_create_key(
     Extension(auth): Extension<Arc<AuthState>>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<ClusterCreateKeyRequest>,
-) -> impl axum::response::IntoResponse {
-    let created = auth
-        .key_store
-        .create(req.scope, req.collection, req.description);
-    (StatusCode::CREATED, Json(created))
+) -> Response {
+    // See server.rs::create_key_handler's matching comment.
+    let requested = crate::api_keys::effective_collections(&req.collection, &req.collections);
+    if ctx.authorize_delegation(&requested).is_err() {
+        return crate::error_codes::forbidden();
+    }
+    let created = auth.key_store.create(
+        req.scope,
+        req.collection,
+        req.collections,
+        req.description,
+        req.ttl_seconds,
+        req.restricted_to_route,
+        req.restricted_to_project_id,
+    );
+    (StatusCode::CREATED, Json(created)).into_response()
 }
 
 async fn cluster_list_keys(
@@ -4365,18 +4494,20 @@ impl crate::routes::memory::MemoryOps for DataPlaneState {
 
 async fn cluster_memory_consolidate(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<std::sync::Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<crate::api::MemoryConsolidateRequest>,
 ) -> Result<Json<crate::api::MemoryConsolidateResponse>, Response> {
-    crate::routes::memory::memory_consolidate(&state, &receipts, payload).await
+    crate::routes::memory::memory_consolidate(&state, &ctx, &receipts, payload).await
 }
 
 async fn cluster_memory_contradict(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<std::sync::Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<crate::api::MemoryContradictRequest>,
 ) -> Result<Json<crate::api::MemoryContradictResponse>, Response> {
-    crate::routes::memory::memory_contradict(&state, &receipts, payload).await
+    crate::routes::memory::memory_contradict(&state, &ctx, &receipts, payload).await
 }
 
 // ── Phase I4: cluster full-pipeline ingest ────────────────────────────────────
@@ -4425,16 +4556,18 @@ impl crate::routes::meta::MetaOps for DataPlaneState {
 
 async fn cluster_meta_set(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<crate::api::MetadataSetRequest>,
 ) -> Result<Json<crate::api::MetadataSetResponse>, Response> {
-    crate::routes::meta::meta_set(&state, payload).await
+    crate::routes::meta::meta_set(&state, &ctx, payload).await
 }
 
 async fn cluster_meta_get(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Query(q): axum::extract::Query<crate::api::MetadataGetRequest>,
-) -> Json<crate::api::MetadataGetResponse> {
-    crate::routes::meta::meta_get(&state, q).await
+) -> Result<Json<crate::api::MetadataGetResponse>, Response> {
+    crate::routes::meta::meta_get(&state, &ctx, q).await
 }
 
 async fn cluster_verify_assertion(
@@ -6300,32 +6433,35 @@ use crate::routes::version as cluster_version;
 
 async fn cluster_list_nodes(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(q): Query<crate::routes::graph::ListNodesQuery>,
 ) -> Result<Json<crate::api::ListNodesResponse>, Response> {
     // Unified via routes::graph — note this fixes a tenant-isolation leak:
     // the old handler listed EVERY namespace's nodes when `collection` was
     // absent; the shared body scopes an absent collection to "default",
     // matching the standalone path and every other collection-aware endpoint.
-    crate::routes::graph::list_nodes(&state, q).await
+    crate::routes::graph::list_nodes(&state, &ctx, q).await
 }
 
 // ── Cluster memory upsert — writes go through Raft ───────────────────────────
 
 async fn cluster_memory_upsert(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<std::sync::Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<crate::api::MemoryUpsertVectorRequest>,
 ) -> Result<Json<crate::api::MemoryUpsertResponse>, Response> {
-    crate::routes::memory::memory_upsert(&state, &receipts, payload).await
+    crate::routes::memory::memory_upsert(&state, &ctx, &receipts, payload).await
 }
 
 // ── Cluster memory search — read-only ────────────────────────────────────────
 
 async fn cluster_memory_search(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<crate::api::MemorySearchVectorRequest>,
 ) -> Result<Json<crate::api::MemorySearchResponse>, Response> {
-    crate::routes::memory::memory_search(&state, payload).await
+    crate::routes::memory::memory_search(&state, &ctx, payload).await
 }
 
 // ── Cluster timeline — read from events.log if configured ────────────────────
@@ -6462,8 +6598,12 @@ fn collect_cluster_timeline(
 
 async fn cluster_timeline(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(q): Query<ClusterTimelineQuery>,
 ) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     if state.shard_event_log_paths.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -6664,9 +6804,13 @@ fn encode_cluster_snapshot(
 
 async fn cluster_snapshot_save(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(caps): axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     axum::Extension(task_reg): axum::Extension<Arc<crate::runner::TaskRegistry>>,
 ) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     use crate::runner::run_graph_inline;
     use valori_planner::context::{
         CapabilitySet, PlannerFingerprint, PlanningContext, PlanningContextHash,
@@ -6794,7 +6938,13 @@ fn cluster_object_store(
 }
 
 /// `GET /v1/storage/snapshots` — list snapshots in the object store.
-async fn cluster_list_remote_snapshots(State(state): State<DataPlaneState>) -> Response {
+async fn cluster_list_remote_snapshots(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let os = match cluster_object_store(&state) {
         Ok(os) => os,
         Err(r) => return r,
@@ -6817,7 +6967,13 @@ async fn cluster_list_remote_snapshots(State(state): State<DataPlaneState>) -> R
 }
 
 /// `GET /v1/storage/manifest` — the disaster-recovery entry point.
-async fn cluster_get_manifest(State(state): State<DataPlaneState>) -> Response {
+async fn cluster_get_manifest(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let os = match cluster_object_store(&state) {
         Ok(os) => os,
         Err(r) => return r,
@@ -6844,7 +7000,13 @@ async fn cluster_get_manifest(State(state): State<DataPlaneState>) -> Response {
 /// matter which one uploads. The snapshot is keyed by epoch + state hash,
 /// so two nodes uploading concurrently produce two objects rather than a
 /// corrupted one.
-async fn cluster_upload_snapshot_to_store(State(state): State<DataPlaneState>) -> Response {
+async fn cluster_upload_snapshot_to_store(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let os = match cluster_object_store(&state) {
         Ok(os) => os,
         Err(r) => return r,
@@ -6934,7 +7096,13 @@ async fn cluster_storage_restore() -> Response {
 }
 
 /// `GET /v1/storage/wal` — list archived WAL segments.
-async fn cluster_list_remote_wal(State(state): State<DataPlaneState>) -> Response {
+async fn cluster_list_remote_wal(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let os = match cluster_object_store(&state) {
         Ok(os) => os,
         Err(r) => return r,
@@ -6961,6 +7129,13 @@ struct ClusterArchiveWalRequest {
     path: String,
 }
 
+#[derive(serde::Deserialize)]
+struct ClusterDeleteProjectDataRequest {
+    project_id: valori_domain::ProjectId,
+    provisioning_generation: i64,
+    deletion_execution_id: uuid::Uuid,
+}
+
 /// `POST /v1/storage/wal/archive` — archive a sealed per-shard segment.
 ///
 /// Path is validated against this node's own shard log directories
@@ -6969,8 +7144,12 @@ struct ClusterArchiveWalRequest {
 /// path gets from `safe_path`.
 async fn cluster_archive_wal_segment(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<ClusterArchiveWalRequest>,
 ) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let os = match cluster_object_store(&state) {
         Ok(os) => os,
         Err(r) => return r,
@@ -7032,7 +7211,77 @@ async fn cluster_archive_wal_segment(
     }
 }
 
-async fn cluster_snapshot_download(State(state): State<DataPlaneState>) -> Response {
+/// `DELETE /v1/storage/project-data` — idempotently remove this worker's
+/// project-scoped object-store data.
+async fn cluster_delete_project_data(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    Json(req): Json<ClusterDeleteProjectDataRequest>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
+    if req.provisioning_generation < 0 || req.deletion_execution_id.is_nil() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "valid deletion context is required" })),
+        )
+            .into_response();
+    }
+
+    let os = match cluster_object_store(&state) {
+        Ok(os) => os,
+        Err(r) => return r,
+    };
+    let Some(worker_project_id) = state.project_id else {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(serde_json::json!({
+                "error": "worker project id not configured — set VALORI_PROJECT_ID"
+            })),
+        )
+            .into_response();
+    };
+    if worker_project_id != req.project_id {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "deletion project id does not match this worker" })),
+        )
+            .into_response();
+    }
+
+    let marker = ProjectDataDeletionMarker {
+        project_id: Some(req.project_id.to_string()),
+        provisioning_generation: Some(req.provisioning_generation),
+        deletion_execution_id: Some(req.deletion_execution_id.to_string()),
+    };
+
+    match os.delete_all_project_data_with_marker(marker).await {
+        Ok(report) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "deleted_key_count": report.deleted_key_count,
+                "failed_key_count": report.failed_key_count,
+                "fully_cleaned": report.fully_cleaned(),
+                "errors": report.errors,
+            })),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("object store cleanup failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+async fn cluster_snapshot_download(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     match state.sm.with_state(encode_cluster_snapshot).await {
         Ok(bytes) => (
             StatusCode::OK,
@@ -7109,8 +7358,12 @@ async fn cluster_shard_routing(State(state): State<DataPlaneState>) -> Response 
 // ── Receipt endpoints (Phase A8) ──────────────────────────────────────────────
 
 async fn cluster_get_latest_receipt(
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(store): axum::Extension<Arc<valori_effect::ReceiptStore>>,
 ) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     match store.latest() {
         Some(r) => Json(serde_json::json!({"ok": true, "receipt": r})).into_response(),
         None => (
@@ -7122,9 +7375,13 @@ async fn cluster_get_latest_receipt(
 }
 
 async fn cluster_get_receipt_by_id(
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::Extension(store): axum::Extension<Arc<valori_effect::ReceiptStore>>,
 ) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     match store.get(&id) {
         Some(r) => Json(serde_json::json!({"ok": true, "receipt": r})).into_response(),
         None => (

@@ -175,6 +175,21 @@ impl CollectionRegistry {
         }
     }
 
+    /// WP2 B5: the reverse of `resolve` — the collection name that owns
+    /// `namespace_id`, if any. Needed to authorize an endpoint that only
+    /// receives a record/node/edge ID (never a collection name): the
+    /// caller must resolve the ID's OWN stored namespace first, then look
+    /// up that namespace's name here, then check the authenticated
+    /// identity's `AuthContext::authorize_collection` against THAT
+    /// server-resolved name — never trust a client-supplied collection
+    /// claim for an ID-based request.
+    pub fn name_for(&self, namespace_id: u16) -> Option<&str> {
+        self.map
+            .iter()
+            .find(|(_, &id)| id == namespace_id)
+            .map(|(name, _)| name.as_str())
+    }
+
     /// Register a new collection, allocating the next available NamespaceId.
     /// Idempotent — returns the existing id if already registered.
     /// Returns `None` if `MAX_COLLECTIONS` (1024) would be exceeded.

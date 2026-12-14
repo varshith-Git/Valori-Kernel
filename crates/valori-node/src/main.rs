@@ -405,6 +405,24 @@ async fn run_cluster(cluster_cfg: valori_node::cluster::ClusterConfig) {
         );
     }
 
+    // WP2 B8: API keys are per-node, never Raft-replicated — a key created
+    // via this node is invisible to every other node in the cluster, and
+    // (separately) revoking a key here does not revoke it anywhere else.
+    // This is a real, documented limitation, not a bug this repo can fix
+    // with bounded effort (see docs/AUTHORIZATION.md's "Cluster behavior"
+    // section) — a loud startup warning, same pattern as the WP1 durability
+    // warning above, since it's easy to assume key management "just works"
+    // the way everything else in this router does across the cluster.
+    tracing::warn!(
+        "CLUSTER MODE: API keys created via this node's /v1/keys endpoint are \
+         NOT replicated to other cluster nodes and are NOT visible to them. \
+         Revoking a key on this node does not revoke it on any other node. \
+         For cluster deployments, prefer the shared VALORI_AUTH_TOKEN (works \
+         identically on every node) for consistent cluster-wide \
+         authentication. See docs/AUTHORIZATION.md before relying on \
+         per-key scoping in a cluster deployment."
+    );
+
     // Phase S13: bootstrap_cluster builds a real per-shard audit sink for
     // every shard itself (quorum-committed events land in each shard's own
     // chained events.log, same format the standalone path and valori-verify

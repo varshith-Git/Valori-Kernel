@@ -193,6 +193,13 @@ pub enum EngineError {
     /// standalone / 500 cluster.
     #[error("{0}")]
     Conflict(String),
+    /// WP2: the authenticated identity's collection scope does not permit
+    /// this operation. `ErrorCode::Forbidden` already existed in the wire
+    /// contract (used by the auth middleware's own scope/route/project
+    /// checks) but no `EngineError` variant reached it before this — see
+    /// `docs/AUTHORIZATION.md`.
+    #[error("{0}")]
+    Forbidden(String),
     #[error("Internal server error")]
     Internal,
     #[error("Network error: {0}")]
@@ -303,6 +310,7 @@ impl EngineError {
                 (StatusCode::NOT_FOUND, ErrorCode::CollectionNotFound, msg)
             }
             EngineError::Conflict(msg) => (StatusCode::CONFLICT, ErrorCode::Conflict, msg),
+            EngineError::Forbidden(msg) => (StatusCode::FORBIDDEN, ErrorCode::Forbidden, msg),
             EngineError::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 ErrorCode::InternalError,

@@ -23,7 +23,16 @@ use axum::Json;
 use crate::api::{
     CollectionInfo, CreateCollectionRequest, CreateCollectionResponse, ListCollectionsResponse,
 };
+use crate::api_keys::AuthContext;
 use crate::errors::EngineError;
+
+fn forbidden() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Json(serde_json::json!({ "error": "forbidden" })),
+    )
+        .into_response()
+}
 
 /// Outcome of a committed create: the namespace id, plus whether the name
 /// already existed. `already_existed` may be computed best-effort on the
@@ -84,10 +93,18 @@ fn bad_request(msg: impl Into<String>) -> Response {
     EngineError::InvalidInput(msg.into()).into_response()
 }
 
+/// WP2 B4: collection lifecycle (create/drop) is a project-level
+/// administrative operation, not a data operation within an already-granted
+/// collection — a collection-scoped key exists to constrain access to
+/// specific existing data, not to manage the collection namespace itself.
+/// Both `create_collection` and `drop_collection` require an unrestricted
+/// key (on top of whatever scope tier `required_scope` already demands).
 pub async fn create_collection<O: CollectionOps>(
     ops: &O,
+    ctx: &AuthContext,
     payload: CreateCollectionRequest,
 ) -> Result<Json<CreateCollectionResponse>, Response> {
+    ctx.authorize_project_wide().map_err(|_| forbidden())?;
     let name = payload.name.trim().to_string();
     // M-2: restrict to safe identifier characters to prevent path/injection issues.
     if name.is_empty() {
@@ -167,10 +184,20 @@ fn parse_collection_config(
     Ok(CollectionConfigRequest { dim, metric, index })
 }
 
-pub async fn list_collections<O: CollectionOps>(ops: &O) -> Json<ListCollectionsResponse> {
+/// WP2 B9 test #3: "collection-scoped listing returns only authorized
+/// collections" — a restricted key never sees a collection it isn't
+/// permitted to touch in this list at all (not merely blocked from acting
+/// on it later), so it can't even discover the name exists.
+pub async fn list_collections<O: CollectionOps>(
+    ops: &O,
+    ctx: &AuthContext,
+) -> Json<ListCollectionsResponse> {
     let mut collections = Vec::new();
     let max_records = ops.max_records().await;
     for (name, id) in ops.list().await {
+        if ctx.authorize_collection(&name).is_err() {
+            continue;
+        }
         let cfg = ops.config(id).await;
         let record_count = ops.record_count(id).await;
         collections.push(CollectionInfo {
@@ -188,8 +215,14 @@ pub async fn list_collections<O: CollectionOps>(ops: &O) -> Json<ListCollections
 
 pub async fn drop_collection<O: CollectionOps>(
     ops: &O,
+    ctx: &AuthContext,
     name: &str,
 ) -> Result<StatusCode, Response> {
+    // Checked before the not-found lookup, not after — see this module's
+    // create_collection doc comment, and B5: a restricted key must not be
+    // able to distinguish "forbidden" from "not found" for a collection it
+    // can't touch.
+    ctx.authorize_project_wide().map_err(|_| forbidden())?;
     if ops.resolve(name).await.is_none() {
         return Err((
             StatusCode::NOT_FOUND,

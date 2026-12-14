@@ -75,6 +75,7 @@ This document is the definitive catalog of all **76 HTTP API endpoint definition
 | `/v1/storage/snapshots` | `GET` | ✅ **Yes** | List remote snapshots available in S3 / local disk backup storage |
 | `/v1/storage/snapshots/upload`| `POST` | ✅ **Yes** | Upload/create a new kernel snapshot to storage |
 | `/v1/storage/snapshots/restore`| `POST`| ✅ **Yes** | Restore kernel state from a specific storage snapshot |
+| `/v1/storage/project-data` | `DELETE` | ❌ No | Delete this worker's project-scoped object-store data during cloud project deletion |
 | `/v1/snapshot/download` | `GET` | ❌ No | Direct binary download of current memory state |
 | `/v1/snapshot/upload` | `POST` | ❌ No | Direct binary restore of memory state |
 | `/v1/snapshot/save` | `POST` | ❌ No | Save snapshot to configured server disk path |
@@ -1063,6 +1064,43 @@ Forces immediate archiving and rotation of the active WAL segment to cold storag
 }
 ```
 
+#### `DELETE /v1/storage/project-data`
+Deletes the object-store data owned by this worker's configured project prefix.
+This endpoint is intended for the cloud control plane's project-deletion flow;
+call it with a short-lived admin key restricted to exactly
+`DELETE /v1/storage/project-data` and restricted to the exact project id. The
+request must also include `x-valori-project-id` with that same project id.
+The legacy `VALORI_AUTH_TOKEN` is intentionally rejected on this destructive
+route; use it only to mint the one-off scoped key. Cleanup writes a durable
+deletion marker containing the project id, provisioning generation, and
+deletion execution id so later snapshot/WAL uploads from this worker fail
+instead of recreating project data.
+
+```json
+// Request headers
+{
+  "Authorization": "Bearer <short-lived-admin-key>",
+  "x-valori-project-id": "00000000-0000-0000-0000-00000000d001"
+}
+
+// Request payload
+{
+  "project_id": "00000000-0000-0000-0000-00000000d001",
+  "provisioning_generation": 42,
+  "deletion_execution_id": "10000000-0000-0000-0000-000000000001"
+}
+```
+
+```json
+// Response
+{
+  "deleted_key_count": 3,
+  "failed_key_count": 0,
+  "fully_cleaned": true,
+  "errors": []
+}
+```
+
 #### `GET /v1/replication/wal?offset=889000`
 Streams live WAL bytes to follower nodes starting from a specific Raft log offset.
 ```text
@@ -1104,15 +1142,25 @@ Creates a new scoped API authentication key.
 ```json
 // Request Payload
 {
-  "name": "production-agent-key",
-  "role": "read_write",
-  "collections": ["default", "finance"]
+  "scope": "admin",
+  "collection": "default",
+  "description": "production-agent-key",
+  "ttl_seconds": 300,
+  "restricted_to_route": "DELETE /v1/storage/project-data",
+  "restricted_to_project_id": "00000000-0000-0000-0000-00000000d001"
 }
 
 // Response
 {
-  "key_id": "key_9901",
-  "secret": "vk_live_88329018490218490"
+  "id": "key_9901",
+  "token": "vk_live_88329018490218490",
+  "scope": "admin",
+  "collection": "default",
+  "description": "production-agent-key",
+  "created_at": 1780000000,
+  "expires_at": 1780000300,
+  "restricted_to_route": "DELETE /v1/storage/project-data",
+  "restricted_to_project_id": "00000000-0000-0000-0000-00000000d001"
 }
 ```
 

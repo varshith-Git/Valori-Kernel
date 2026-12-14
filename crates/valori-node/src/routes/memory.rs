@@ -20,6 +20,7 @@ use crate::api::{
     MemoryContradictResponse, MemorySearchHit, MemorySearchResponse, MemorySearchVectorRequest,
     MemoryUpsertResponse, MemoryUpsertVectorRequest,
 };
+use crate::api_keys::AuthContext;
 
 /// Outcome of a memory vector upsert.
 pub struct UpsertedMemory {
@@ -109,18 +110,32 @@ pub trait MemoryOps: Send + Sync {
     ) -> Result<ContradictedMemory, Response>;
 }
 
-async fn resolve<O: MemoryOps>(ops: &O, collection: Option<&str>) -> Result<u16, Response> {
-    ops.resolve_collection(collection)
+async fn resolve<O: MemoryOps>(
+    ops: &O,
+    ctx: &AuthContext,
+    collection: Option<&str>,
+) -> Result<u16, Response> {
+    let ns = ops
+        .resolve_collection(collection)
         .await
-        .ok_or_else(|| crate::error_codes::collection_not_found(collection))
+        .ok_or_else(|| crate::error_codes::collection_not_found(collection))?;
+    let authorized = match collection {
+        Some(name) => ctx.authorize_collection(name),
+        None => ctx.authorize_collection_omitted(),
+    };
+    authorized.map_err(|status| {
+        (status, Json(serde_json::json!({ "error": "forbidden" }))).into_response()
+    })?;
+    Ok(ns)
 }
 
 pub async fn memory_upsert<O: MemoryOps>(
     ops: &O,
+    ctx: &AuthContext,
     receipts: &Arc<valori_effect::ReceiptStore>,
     req: MemoryUpsertVectorRequest,
 ) -> Result<Json<MemoryUpsertResponse>, Response> {
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let u = ops.upsert_vector(ns, &req).await?;
     {
         use valori_planner::operation::{OperationInputs, OperationKind};
@@ -151,9 +166,10 @@ pub async fn memory_upsert<O: MemoryOps>(
 
 pub async fn memory_search<O: MemoryOps>(
     ops: &O,
+    ctx: &AuthContext,
     req: MemorySearchVectorRequest,
 ) -> Result<Json<MemorySearchResponse>, Response> {
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     ops.ensure_read_consistency(ns, req.consistency.as_deref())
         .await?;
     let results = ops.search_vector(ns, &req).await?;
@@ -162,10 +178,11 @@ pub async fn memory_search<O: MemoryOps>(
 
 pub async fn memory_consolidate<O: MemoryOps>(
     ops: &O,
+    ctx: &AuthContext,
     receipts: &Arc<valori_effect::ReceiptStore>,
     req: MemoryConsolidateRequest,
 ) -> Result<Json<MemoryConsolidateResponse>, Response> {
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let c = ops.consolidate(ns, &req).await?;
     {
         use valori_planner::operation::{OperationInputs, OperationKind};
@@ -195,10 +212,11 @@ pub async fn memory_consolidate<O: MemoryOps>(
 
 pub async fn memory_contradict<O: MemoryOps>(
     ops: &O,
+    ctx: &AuthContext,
     receipts: &Arc<valori_effect::ReceiptStore>,
     req: MemoryContradictRequest,
 ) -> Result<Json<MemoryContradictResponse>, Response> {
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let c = ops.contradict(ns, &req).await?;
     if c.contradicts && c.edge_id.is_some() {
         use valori_planner::operation::{OperationInputs, OperationKind};

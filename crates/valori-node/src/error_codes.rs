@@ -186,6 +186,18 @@ pub fn collection_not_found(name: Option<&str>) -> Response {
     )
 }
 
+/// WP2: the one canonical "the authenticated key's collection scope does
+/// not permit this" response — used by every handler that is not routed
+/// through `EngineError` (which has its own `EngineError::Forbidden`
+/// variant for the same case).
+pub fn forbidden() -> Response {
+    crate::errors::error_response(
+        StatusCode::FORBIDDEN,
+        ErrorCode::Forbidden,
+        "forbidden".to_string(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

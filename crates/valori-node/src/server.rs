@@ -24,6 +24,7 @@ use std::sync::Arc;
 use tokio::sync::RwLock;
 use tokio_util::io::ReaderStream;
 use tower_http::cors::{Any, CorsLayer};
+use valori_storage::object_store::ProjectDataDeletionMarker;
 
 /// Phase 3.11: RwLock-backed engine — allows concurrent reads.
 /// Read handlers call `.read().await`; write handlers call `.write().await`.
@@ -206,10 +207,18 @@ fn safe_path(
 
 async fn auth_guard_v2(
     Extension(auth): Extension<Arc<AuthState>>,
-    req: AxumRequest,
+    mut req: AxumRequest,
     next: Next,
 ) -> Result<Response, StatusCode> {
     if !auth.has_any_auth() {
+        // WP2 B3: preserve the explicitly-configured, documented local-dev/
+        // embedded posture exactly — still inject an unrestricted
+        // AuthContext so downstream handlers that call
+        // `ctx.authorize_collection(...)` see the same "always permitted"
+        // behavior as every other unrestricted identity, rather than
+        // needing a separate "auth might not even be configured" branch.
+        req.extensions_mut()
+            .insert(crate::api_keys::AuthContext::Unauthenticated);
         return Ok(next.run(req).await);
     }
     let path = req.uri().path().to_string();
@@ -227,10 +236,31 @@ async fn auth_guard_v2(
     };
 
     // Key store check first.
+    let project_id_header = req
+        .headers()
+        .get("x-valori-project-id")
+        .and_then(|v| v.to_str().ok());
+
     if let Some(record) = auth.key_store.lookup(token) {
-        if record.scope.satisfies(&required) {
+        if record.permits_route(&method, &path)
+            && record.permits_project(project_id_header)
+            && record.scope.satisfies(&required)
+        {
+            // WP2 B3: carry the verified key record forward so handlers can
+            // authorize collection-/project-scoped access against it —
+            // this is the ONLY place that constructs `AuthContext::ApiKey`,
+            // so every handler sees exactly the identity this middleware
+            // just verified, never a client-supplied claim.
+            req.extensions_mut()
+                .insert(crate::api_keys::AuthContext::ApiKey(std::sync::Arc::new(
+                    record,
+                )));
             return Ok(next.run(req).await);
         }
+        return Err(StatusCode::FORBIDDEN);
+    }
+
+    if method == axum::http::Method::DELETE && path == "/v1/storage/project-data" {
         return Err(StatusCode::FORBIDDEN);
     }
 
@@ -238,6 +268,8 @@ async fn auth_guard_v2(
     if let Some(ref legacy) = auth.legacy_token {
         use subtle::ConstantTimeEq;
         if token.as_bytes().ct_eq(legacy.as_bytes()).into() {
+            req.extensions_mut()
+                .insert(crate::api_keys::AuthContext::LegacyToken);
             return Ok(next.run(req).await);
         }
     }
@@ -428,6 +460,7 @@ pub fn build_router_with_keys(
         .route("/v1/storage/manifest", axum::routing::get(get_manifest))
         .route("/v1/storage/wal", axum::routing::get(list_remote_wal))
         .route("/v1/storage/wal/archive", post(archive_wal_segment))
+        .route("/v1/storage/project-data", delete(delete_project_data))
         .route("/v1/records/encrypted", post(insert_encrypted_handler))
         .route("/v1/crypto/shred/:key_id", delete(shred_key_handler))
         .route("/v1/crypto/status/:key_id", get(crypto_status_handler))
@@ -703,10 +736,11 @@ impl crate::routes::records::RecordOps for SharedEngine {
 ))]
 pub(crate) async fn delete_record(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<DeleteRecordRequest>,
 ) -> Result<Json<DeleteRecordResponse>, Response> {
-    crate::routes::records::delete_record(&state, &receipts, payload, false).await
+    crate::routes::records::delete_record(&state, &ctx, &receipts, payload, false).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -728,10 +762,11 @@ pub(crate) async fn delete_record(
 ))]
 pub(crate) async fn soft_delete_record(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<DeleteRecordRequest>,
 ) -> Result<Json<DeleteRecordResponse>, Response> {
-    crate::routes::records::delete_record(&state, &receipts, payload, true).await
+    crate::routes::records::delete_record(&state, &ctx, &receipts, payload, true).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -753,6 +788,7 @@ pub(crate) async fn soft_delete_record(
 ))]
 async fn get_record_by_id(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<crate::api::RecordResponse>, Response> {
@@ -760,6 +796,8 @@ async fn get_record_by_id(
     let ns = engine
         .resolve_collection(q.collection.as_deref())
         .map_err(|e| e.into_response())?;
+    ctx.authorize_collection_opt(q.collection.as_deref())
+        .map_err(|s| (s, Json(serde_json::json!({"error": "forbidden"}))).into_response())?;
     let rec_id = valori_kernel::types::id::RecordId(id);
     let rec = engine
         .state
@@ -810,6 +848,7 @@ async fn get_record_by_id(
 ))]
 async fn update_record_metadata(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
     Json(body): Json<serde_json::Value>,
@@ -818,6 +857,8 @@ async fn update_record_metadata(
     let ns = engine
         .resolve_collection(q.collection.as_deref())
         .map_err(|e| e.into_response())?;
+    ctx.authorize_collection_opt(q.collection.as_deref())
+        .map_err(|s| (s, Json(serde_json::json!({"error": "forbidden"}))).into_response())?;
     let rec_id = valori_kernel::types::id::RecordId(id);
     if engine
         .state
@@ -861,10 +902,15 @@ async fn update_record_metadata(
 ))]
 async fn snapshot_save(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(caps): axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     axum::Extension(task_reg): axum::Extension<Arc<crate::runner::TaskRegistry>>,
     Json(req): Json<SnapshotSaveRequest>,
 ) -> Result<Json<SnapshotSaveResponse>, EngineError> {
+    // WP2 B4: a project-wide snapshot exposes every collection's data —
+    // a collection-scoped key must never reach it, regardless of scope tier.
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     use crate::runner::run_graph_inline;
     use valori_planner::context::{
         CapabilitySet, PlannerFingerprint, PlanningContext, PlanningContextHash,
@@ -967,8 +1013,11 @@ async fn snapshot_save(
 ))]
 async fn snapshot_restore(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<SnapshotRestoreRequest>,
 ) -> Result<Json<SnapshotRestoreResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let mut engine = state.write().await;
     // Validate path against configured snapshot directory.
     let allowed = engine.snapshot_path.as_deref().and_then(|p| p.parent());
@@ -1325,9 +1374,10 @@ impl crate::routes::memory::MemoryOps for SharedEngine {
 ))]
 async fn meta_set(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<MetadataSetRequest>,
 ) -> Result<Json<MetadataSetResponse>, Response> {
-    crate::routes::meta::meta_set(&state, payload).await
+    crate::routes::meta::meta_set(&state, &ctx, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -1347,9 +1397,10 @@ async fn meta_set(
 ))]
 async fn meta_get(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(payload): Query<MetadataGetRequest>,
-) -> Json<MetadataGetResponse> {
-    crate::routes::meta::meta_get(&state, payload).await
+) -> Result<Json<MetadataGetResponse>, Response> {
+    crate::routes::meta::meta_get(&state, &ctx, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -1417,12 +1468,15 @@ async fn get_assertion_verification(
 ))]
 pub(crate) async fn insert_record(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     axum::Extension(caps): axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     axum::Extension(task_reg): axum::Extension<Arc<crate::runner::TaskRegistry>>,
     axum::Extension(idempotency): axum::Extension<Arc<tokio::sync::Mutex<()>>>,
     Json(payload): Json<InsertRecordRequest>,
 ) -> Result<Json<InsertRecordResponse>, EngineError> {
+    ctx.authorize_collection_opt(payload.collection.as_deref())
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     use crate::runner::run_graph_inline;
     use valori_kernel::snapshot::blake3::hash_state_blake3;
     use valori_planner::context::{
@@ -1640,10 +1694,13 @@ pub(crate) async fn insert_record(
 ))]
 async fn batch_insert(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<BatchInsertRequest>,
 ) -> Result<Json<BatchInsertResponse>, EngineError> {
     use valori_kernel::snapshot::blake3::hash_state_blake3;
+    ctx.authorize_collection_opt(payload.collection.as_deref())
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let mut engine = state.write().await;
     let ns = engine.resolve_collection(payload.collection.as_deref())?;
     let state_before: String = hash_state_blake3(&engine.state)
@@ -1745,6 +1802,7 @@ const MAX_SEARCH_K: usize = 5000;
 ))]
 pub(crate) async fn search(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<SearchRequest>,
 ) -> Result<Json<SearchResponse>, EngineError> {
@@ -1756,6 +1814,8 @@ pub(crate) async fn search(
             payload.k
         )));
     }
+    ctx.authorize_collection_opt(payload.collection.as_deref())
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
 
     if payload.as_of.is_some() || payload.as_of_log_index.is_some() {
         return search_as_of(state, payload).await;
@@ -2079,11 +2139,28 @@ async fn search_as_of(
 ))]
 pub(crate) async fn multi_search(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<crate::api::MultiSearchRequest>,
 ) -> Result<Json<crate::api::MultiSearchResponse>, EngineError> {
     use crate::routes::query_planner::{
         check_compatibility, merge_top_k, CollectionHits, MAX_MULTI_COLLECTIONS, MAX_MULTI_SEARCH_K,
     };
+
+    // WP2 B9 "mixed-scope batch operations fail safely": if ANY requested
+    // collection is outside the key's authorized set, the WHOLE request is
+    // rejected — never silently drop the unauthorized ones and merge results
+    // from the rest (that would both leak which collections exist and leave
+    // the caller unable to tell authorization failure from a genuinely
+    // smaller result set).
+    if let Some(name) = payload
+        .collections
+        .iter()
+        .find(|name| ctx.authorize_collection(name).is_err())
+    {
+        return Err(EngineError::Forbidden(format!(
+            "forbidden: not authorized for collection '{name}'"
+        )));
+    }
 
     // ── Input validation ──────────────────────────────────────────────────────
     if payload.collections.is_empty() {
@@ -2509,9 +2586,10 @@ impl crate::routes::graph::GraphOps for SharedEngine {
 ))]
 async fn create_node(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<CreateNodeRequest>,
 ) -> Result<Json<CreateNodeResponse>, Response> {
-    crate::routes::graph::create_node(&state, payload).await
+    crate::routes::graph::create_node(&state, &ctx, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2531,9 +2609,10 @@ async fn create_node(
 ))]
 async fn create_edge(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<CreateEdgeRequest>,
 ) -> Result<Json<CreateEdgeResponse>, Response> {
-    crate::routes::graph::create_edge(&state, payload).await
+    crate::routes::graph::create_edge(&state, &ctx, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2554,10 +2633,11 @@ async fn create_edge(
 ))]
 async fn get_node(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<GetNodeResponse>, Response> {
-    crate::routes::graph::get_node(&state, id, q).await
+    crate::routes::graph::get_node(&state, &ctx, id, q).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2579,10 +2659,11 @@ async fn get_node(
 ))]
 async fn delete_node(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<DeleteNodeResponse>, Response> {
-    crate::routes::graph::delete_node(&state, id, q).await
+    crate::routes::graph::delete_node(&state, &ctx, id, q).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2603,9 +2684,10 @@ async fn delete_node(
 ))]
 async fn list_nodes(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(q): Query<crate::routes::graph::ListNodesQuery>,
 ) -> Result<Json<ListNodesResponse>, Response> {
-    crate::routes::graph::list_nodes(&state, q).await
+    crate::routes::graph::list_nodes(&state, &ctx, q).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2626,10 +2708,11 @@ async fn list_nodes(
 ))]
 async fn get_edges(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<u32>,
     Query(q): Query<crate::routes::graph::CollectionQuery>,
 ) -> Result<Json<GetEdgesResponse>, Response> {
-    crate::routes::graph::get_edges(&state, id, q).await
+    crate::routes::graph::get_edges(&state, &ctx, id, q).await
 }
 
 fn default_depth() -> u32 {
@@ -2655,9 +2738,10 @@ fn default_depth() -> u32 {
 ))]
 async fn get_subgraph(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(q): Query<crate::routes::graph::SubgraphQuery>,
 ) -> Result<Json<serde_json::Value>, Response> {
-    crate::routes::graph::get_subgraph(&state, q).await
+    crate::routes::graph::get_subgraph(&state, &ctx, q).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2679,9 +2763,10 @@ async fn get_subgraph(
 ))]
 async fn graph_query(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(q): Query<crate::routes::graph::GraphQueryParams>,
 ) -> Result<Json<crate::api::GraphQueryResponse>, Response> {
-    crate::routes::graph::query(&state, q).await
+    crate::routes::graph::query(&state, &ctx, q).await
 }
 
 // ── Phase 3.15: native GraphRAG — KNN + subgraph expansion in one call ────────
@@ -2750,6 +2835,7 @@ fn default_reverse_parent_of() -> bool {
 /// single read against one consistent kernel snapshot. No second store, no sync.
 async fn graphrag(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(caps): axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     axum::Extension(task_reg): axum::Extension<Arc<crate::runner::TaskRegistry>>,
     Json(payload): Json<GraphRagRequest>,
@@ -2764,6 +2850,8 @@ async fn graphrag(
         compute_operation_hash, ExecutionPolicy, OperationInputs, OperationKind,
     };
 
+    ctx.authorize_collection_opt(payload.collection.as_deref())
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let (ns, shard_count) = {
         let eng = state.read().await;
         let ns = eng.resolve_collection(payload.collection.as_deref())?;
@@ -2863,7 +2951,15 @@ async fn graphrag(
         (status = 500, description = "Snapshot encode failure", body = ApiError),
     ),
 ))]
-async fn snapshot(State(state): State<SharedEngine>) -> Result<Vec<u8>, EngineError> {
+async fn snapshot(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Result<Vec<u8>, EngineError> {
+    // WP2 follow-up: this returns the raw project-wide snapshot bytes —
+    // a collection-scoped key, even with Admin scope, must not be able to
+    // export every other collection's data through this endpoint.
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let engine = state.read().await;
     engine.snapshot()
 }
@@ -2884,8 +2980,11 @@ async fn snapshot(State(state): State<SharedEngine>) -> Result<Vec<u8>, EngineEr
 ))]
 async fn restore(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     body: axum::body::Bytes,
 ) -> Result<(), EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let mut engine = state.write().await;
     engine.restore(&body)?;
     Ok(())
@@ -2908,10 +3007,11 @@ async fn restore(
 ))]
 async fn memory_upsert_vector(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<MemoryUpsertVectorRequest>,
 ) -> Result<Json<MemoryUpsertResponse>, Response> {
-    crate::routes::memory::memory_upsert(&state, &receipts, payload).await
+    crate::routes::memory::memory_upsert(&state, &ctx, &receipts, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2937,10 +3037,11 @@ async fn memory_upsert_vector(
 // rather than being silently omitted from the generated document.
 async fn memory_upsert_vector_alias(
     state: State<SharedEngine>,
+    ctx: Extension<crate::api_keys::AuthContext>,
     receipts: axum::Extension<Arc<valori_effect::ReceiptStore>>,
     payload: Json<MemoryUpsertVectorRequest>,
 ) -> Result<Json<MemoryUpsertResponse>, Response> {
-    memory_upsert_vector(state, receipts, payload).await
+    memory_upsert_vector(state, ctx, receipts, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2963,12 +3064,13 @@ async fn memory_upsert_vector_alias(
 ))]
 async fn memory_search_vector_alias(
     state: State<SharedEngine>,
+    ctx: Extension<crate::api_keys::AuthContext>,
     caps: axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     task_reg: axum::Extension<Arc<crate::runner::TaskRegistry>>,
     explain: axum::extract::Query<crate::routes::explain::ExplainParams>,
     payload: Json<MemorySearchVectorRequest>,
 ) -> Result<Json<serde_json::Value>, Response> {
-    memory_search_vector(state, caps, task_reg, explain, payload).await
+    memory_search_vector(state, ctx, caps, task_reg, explain, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -2991,6 +3093,7 @@ async fn memory_search_vector_alias(
 ))]
 async fn memory_search_vector(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(caps): axum::Extension<Arc<valori_effect::capability::CapabilityRegistry>>,
     axum::Extension(task_reg): axum::Extension<Arc<crate::runner::TaskRegistry>>,
     axum::extract::Query(explain): axum::extract::Query<crate::routes::explain::ExplainParams>,
@@ -3020,6 +3123,18 @@ async fn memory_search_vector(
             })?;
         (ns, eng.shard_count as u8)
     };
+    // WP2 B4/B5: this handler is NOT routed through the shared
+    // `routes::memory::memory_search` (it resolves `collection` directly,
+    // unlike every other memory endpoint — see this module's doc comment),
+    // so it needs its own authorization check against the same resolved
+    // collection name.
+    let authorized = match payload.collection.as_deref() {
+        Some(name) => ctx.authorize_collection(name),
+        None => ctx.authorize_collection_omitted(),
+    };
+    authorized.map_err(|status| {
+        (status, Json(serde_json::json!({ "error": "forbidden" }))).into_response()
+    })?;
     let shard_id = ((ns as u32) % (shard_count as u32).max(1)) as u8;
 
     let inputs_json = serde_json::to_string(&serde_json::json!({
@@ -3134,7 +3249,16 @@ async fn memory_search_vector(
         (status = 200, description = "State hash", body = crate::api::StateProofResponse),
     ),
 ))]
-async fn get_proof(State(state): State<SharedEngine>) -> impl IntoResponse {
+async fn get_proof(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    // WP2 B4: the state hash is a Merkle root over EVERY collection's
+    // events — a collection-scoped key must not be able to use it to infer
+    // anything about collections outside its scope.
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let engine = state.read().await;
     let proof = engine.get_proof();
     // Encode all 32 bytes as lowercase hex — same wire format as the cluster's
@@ -3147,6 +3271,7 @@ async fn get_proof(State(state): State<SharedEngine>) -> impl IntoResponse {
     Json(crate::api::StateProofResponse {
         final_state_hash: hex,
     })
+    .into_response()
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -3250,10 +3375,11 @@ fn file_size(path: &std::path::Path) -> u64 {
 ))]
 async fn memory_consolidate(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<MemoryConsolidateRequest>,
 ) -> Result<Json<MemoryConsolidateResponse>, Response> {
-    crate::routes::memory::memory_consolidate(&state, &receipts, payload).await
+    crate::routes::memory::memory_consolidate(&state, &ctx, &receipts, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -3274,10 +3400,11 @@ async fn memory_consolidate(
 ))]
 async fn memory_contradict(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<MemoryContradictRequest>,
 ) -> Result<Json<MemoryContradictResponse>, Response> {
-    crate::routes::memory::memory_contradict(&state, &receipts, payload).await
+    crate::routes::memory::memory_contradict(&state, &ctx, &receipts, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -3295,7 +3422,10 @@ async fn memory_contradict(
 ))]
 async fn get_event_proof(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Result<Json<EventProofResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let engine = state.read().await;
 
     if let Some(committer) = engine.event_committer() {
@@ -3355,8 +3485,18 @@ async fn get_event_proof(
 /// Returns 404 if no receipt has been assembled yet (no operation has been
 /// driven through the TaskRunner since node start).
 async fn get_latest_receipt(
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::Extension(store): axum::Extension<Arc<valori_effect::ReceiptStore>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    // WP2 B4: a receipt can describe a write to ANY collection, not just
+    // one the caller is scoped to — "state verification" requires an
+    // unrestricted key, same as snapshot/proof.
+    ctx.authorize_project_wide().map_err(|_| {
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "forbidden"})),
+        )
+    })?;
     match store.latest() {
         Some(r) => Ok(Json(
             serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
@@ -3385,9 +3525,19 @@ async fn get_latest_receipt(
 ))]
 /// `GET /v1/proof/receipt/:id` — return a specific Receipt by receipt_id.
 async fn get_receipt_by_id(
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     axum::extract::Path(id): axum::extract::Path<String>,
     axum::Extension(store): axum::Extension<Arc<valori_effect::ReceiptStore>>,
 ) -> Result<Json<serde_json::Value>, (StatusCode, Json<serde_json::Value>)> {
+    // WP2 B5: opaque receipt id, no collection scoping on the stored
+    // receipt itself — same "state verification" gate as every other proof
+    // endpoint (see get_latest_receipt's matching comment).
+    ctx.authorize_project_wide().map_err(|_| {
+        (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "forbidden"})),
+        )
+    })?;
     match store.get(&id) {
         Some(r) => Ok(Json(
             serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
@@ -3399,7 +3549,13 @@ async fn get_receipt_by_id(
     }
 }
 
-async fn get_wal_stream(State(state): State<SharedEngine>) -> Result<Body, EngineError> {
+async fn get_wal_stream(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Result<Body, EngineError> {
+    // WP2 B4: raw WAL bytes span every collection in the project.
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let path = {
         let engine = state.read().await;
         engine.wal_path.clone()
@@ -3511,10 +3667,15 @@ pub(crate) struct TimelineQuery {
 ))]
 async fn get_timeline(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Query(q): Query<TimelineQuery>,
 ) -> Result<Json<TimelineResponse>, EngineError> {
     use valori_kernel::event::KernelEvent;
 
+    // WP2 B4/B5: the timeline has no collection filter at all — it is the
+    // project-wide event history, so it requires an unrestricted key.
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let engine = state.read().await;
     let Some(committer) = engine.event_committer() else {
         return Err(EngineError::InvalidInput(
@@ -3945,9 +4106,10 @@ impl crate::routes::collections::CollectionOps for SharedEngine {
 ))]
 pub(crate) async fn create_collection_handler(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(payload): Json<CreateCollectionRequest>,
 ) -> Result<Json<CreateCollectionResponse>, Response> {
-    crate::routes::collections::create_collection(&state, payload).await
+    crate::routes::collections::create_collection(&state, &ctx, payload).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -3965,8 +4127,9 @@ pub(crate) async fn create_collection_handler(
 ))]
 pub(crate) async fn list_collections_handler(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Json<ListCollectionsResponse> {
-    crate::routes::collections::list_collections(&state).await
+    crate::routes::collections::list_collections(&state, &ctx).await
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
@@ -3985,9 +4148,10 @@ pub(crate) async fn list_collections_handler(
 ))]
 pub(crate) async fn drop_collection_handler(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     AxumPath(name): AxumPath<String>,
 ) -> Result<axum::http::StatusCode, Response> {
-    crate::routes::collections::drop_collection(&state, &name).await
+    crate::routes::collections::drop_collection(&state, &ctx, &name).await
 }
 
 // ── Phase 4: index lifecycle ─────────────────────────────────────────────────
@@ -4229,6 +4393,22 @@ pub(crate) struct ArchiveWalResponse {
     size_bytes: u64,
 }
 
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(serde::Serialize)]
+pub(crate) struct DeleteProjectDataResponse {
+    deleted_key_count: usize,
+    failed_key_count: usize,
+    fully_cleaned: bool,
+    errors: Vec<crate::object_store::ProjectDataDeletionError>,
+}
+
+#[derive(serde::Deserialize)]
+struct DeleteProjectDataRequest {
+    project_id: valori_domain::ProjectId,
+    provisioning_generation: i64,
+    deletion_execution_id: uuid::Uuid,
+}
+
 #[cfg_attr(feature = "utoipa", utoipa::path(
     get,
     path = "/v1/storage/snapshots",
@@ -4245,7 +4425,10 @@ pub(crate) struct ArchiveWalResponse {
 /// `GET /v1/storage/snapshots` — list snapshots in the object store.
 async fn list_remote_snapshots(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Result<Json<ListRemoteSnapshotsResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let object_store = {
         let engine = state.read().await;
         engine.object_store.clone()
@@ -4282,7 +4465,10 @@ async fn list_remote_snapshots(
 /// Automatically prunes old snapshots according to `VALORI_OBJECT_STORE_KEEP` (default 7).
 async fn upload_snapshot_to_store(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Result<Json<StorageSnapshotUploadResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let started = std::time::Instant::now();
 
     // Encode snapshot on the blocking thread pool (CPU-heavy), cloning out the
@@ -4367,7 +4553,10 @@ async fn upload_snapshot_to_store(
 /// read as `null` here — not an error, just nothing written).
 async fn get_manifest(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Result<Json<ManifestResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let object_store = {
         let engine = state.read().await;
         engine.object_store.clone()
@@ -4405,8 +4594,11 @@ async fn get_manifest(
 /// to restore whatever `manifest.json` currently names as current.
 async fn restore_from_store(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<RestoreFromStoreRequest>,
 ) -> Result<Json<RestoreFromStoreResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let object_store = {
         let engine = state.read().await;
         engine.object_store.clone()
@@ -4495,7 +4687,10 @@ async fn restore_from_store(
 /// `GET /v1/storage/wal` — list archived WAL segments in the object store.
 async fn list_remote_wal(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
 ) -> Result<Json<ListRemoteWalResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let object_store = {
         let engine = state.read().await;
         engine.object_store.clone()
@@ -4536,8 +4731,11 @@ async fn list_remote_wal(
 /// Auto-archival on rotation is wired in Phase 3.2.
 async fn archive_wal_segment(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<ArchiveWalRequest>,
 ) -> Result<Json<ArchiveWalResponse>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     let object_store = {
         let engine = state.read().await;
         engine.object_store.clone()
@@ -4605,6 +4803,76 @@ async fn archive_wal_segment(
     Ok(Json(ArchiveWalResponse { key, size_bytes }))
 }
 
+/// `DELETE /v1/storage/project-data` — idempotently remove this worker's
+/// project-scoped object-store data.
+async fn delete_project_data(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    Json(req): Json<DeleteProjectDataRequest>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
+    if req.provisioning_generation < 0 || req.deletion_execution_id.is_nil() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": "valid deletion context is required" })),
+        )
+            .into_response();
+    }
+
+    let (object_store, worker_project_id) = {
+        let engine = state.read().await;
+        (engine.object_store.clone(), engine.project_id)
+    };
+    let Some(os) = object_store else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "object store not configured — set VALORI_OBJECT_STORE_URL"
+            })),
+        )
+            .into_response();
+    };
+    let Some(worker_project_id) = worker_project_id else {
+        return (
+            StatusCode::PRECONDITION_FAILED,
+            Json(serde_json::json!({
+                "error": "worker project id not configured — set VALORI_PROJECT_ID"
+            })),
+        )
+            .into_response();
+    };
+    if worker_project_id != req.project_id {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({ "error": "deletion project id does not match this worker" })),
+        )
+            .into_response();
+    }
+
+    let marker = ProjectDataDeletionMarker {
+        project_id: Some(req.project_id.to_string()),
+        provisioning_generation: Some(req.provisioning_generation),
+        deletion_execution_id: Some(req.deletion_execution_id.to_string()),
+    };
+
+    match os.delete_all_project_data_with_marker(marker).await {
+        Ok(report) => Json(DeleteProjectDataResponse {
+            deleted_key_count: report.deleted_key_count,
+            failed_key_count: report.failed_key_count,
+            fully_cleaned: report.fully_cleaned(),
+            errors: report.errors,
+        })
+        .into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": format!("object store cleanup failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
 // ── Phase 3.5: API key management ────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -4612,7 +4880,15 @@ struct CreateKeyRequest {
     #[serde(default = "default_scope")]
     scope: ApiScope,
     collection: Option<String>,
+    /// WP2 B2/B6: the authoritative multi-collection scope — see
+    /// `KeyStore::create`'s doc comment. Preferred over `collection` when
+    /// both are given.
+    #[serde(default)]
+    collections: Option<Vec<String>>,
     description: Option<String>,
+    ttl_seconds: Option<u64>,
+    restricted_to_route: Option<String>,
+    restricted_to_project_id: Option<String>,
 }
 
 fn default_scope() -> ApiScope {
@@ -4621,12 +4897,27 @@ fn default_scope() -> ApiScope {
 
 async fn create_key_handler(
     Extension(auth): Extension<Arc<AuthState>>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(req): Json<CreateKeyRequest>,
-) -> impl IntoResponse {
-    let created = auth
-        .key_store
-        .create(req.scope, req.collection, req.description);
-    (StatusCode::CREATED, Json(created))
+) -> Response {
+    // Privilege-escalation guard: a collection-scoped key must never be
+    // able to mint a new key that reaches further than itself (an
+    // unrestricted key, or one naming a collection it doesn't itself
+    // hold) — see `AuthContext::authorize_delegation`'s doc comment.
+    let requested = crate::api_keys::effective_collections(&req.collection, &req.collections);
+    if ctx.authorize_delegation(&requested).is_err() {
+        return crate::error_codes::forbidden();
+    }
+    let created = auth.key_store.create(
+        req.scope,
+        req.collection,
+        req.collections,
+        req.description,
+        req.ttl_seconds,
+        req.restricted_to_route,
+        req.restricted_to_project_id,
+    );
+    (StatusCode::CREATED, Json(created)).into_response()
 }
 
 async fn list_keys_handler(Extension(auth): Extension<Arc<AuthState>>) -> impl IntoResponse {
@@ -4727,8 +5018,15 @@ struct ShredKeyResponse {
 
 async fn shred_key_handler(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     AxumPath(key_id_hex): AxumPath<String>,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
+    // WP2 B4: crypto-shred operates on a project-wide DEK vault keyed by an
+    // opaque crypto key_id, not a collection — no collection concept
+    // applies, so this requires an unrestricted key (same "administrative
+    // operation" gate as snapshot/proof/timeline).
+    ctx.authorize_project_wide()
+        .map_err(|_| (StatusCode::FORBIDDEN, "forbidden".to_string()))?;
     let key_id = hex_to_key_id(&key_id_hex).ok_or_else(|| {
         (
             StatusCode::BAD_REQUEST,
@@ -4772,8 +5070,12 @@ pub(crate) struct CryptoStatusResponse {
 ))]
 async fn crypto_status_handler(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     AxumPath(key_id_hex): AxumPath<String>,
 ) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     // Phase API-3.3: this handler used to return `(StatusCode, String)`, whose
     // `text/plain` body is deliberately passed through untouched by
     // `attach_error_code` — so it was the one error in the whole surface that
@@ -4850,8 +5152,13 @@ async fn index_config_handler(State(_state): State<SharedEngine>) -> impl IntoRe
 /// `POST /v1/index/rebuild` — rebuild all per-collection indexes.
 async fn index_rebuild_handler(
     State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Json(body): Json<crate::api::IndexRebuildRequest>,
-) -> impl IntoResponse {
+) -> Response {
+    // WP2 B4: rebuilds every collection's index project-wide.
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let mut engine = state.write().await;
     engine.rebuild_index();
     Json(crate::api::IndexRebuildResponse {
@@ -4859,6 +5166,7 @@ async fn index_rebuild_handler(
         effective: body.index.unwrap_or_else(|| "rebuilt".to_string()),
         records: engine.record_count(),
     })
+    .into_response()
 }
 
 // ── Phase I5: Tree-RAG stateful handlers ──────────────────────────────────────
@@ -5849,7 +6157,12 @@ async fn extract_entities(
 /// In standalone mode with `shard_count=1` all collections map to shard 0.
 async fn shard_routing_handler(
     State(state): State<SharedEngine>,
-) -> impl axum::response::IntoResponse {
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    // WP2 B4: lists every collection in the project by name.
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let engine = state.read().await;
     let shard_count = engine.shard_count;
     let collections = engine.namespaces.list();
@@ -5876,6 +6189,7 @@ async fn shard_routing_handler(
         shard_count,
         shards,
     })
+    .into_response()
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(

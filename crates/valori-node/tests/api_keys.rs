@@ -91,6 +91,24 @@ async fn create_key(
         .unwrap()
 }
 
+async fn create_key_with_body(
+    client: &reqwest::Client,
+    base: &str,
+    bearer: &str,
+    body: serde_json::Value,
+) -> serde_json::Value {
+    client
+        .post(format!("{base}/v1/keys"))
+        .bearer_auth(bearer)
+        .json(&body)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 async fn list_keys(client: &reqwest::Client, base: &str, bearer: &str) -> serde_json::Value {
     client
         .get(format!("{base}/v1/keys"))
@@ -293,4 +311,122 @@ async fn health_always_public() {
         .unwrap()
         .status();
     assert!(status.is_success());
+}
+
+/// A route-restricted key can only call the exact method+path it was minted for.
+#[tokio::test]
+async fn restricted_key_cannot_escape_its_route() {
+    let (client, base) = spawn_node(Some("admin"), Arc::new(KeyStore::new(None))).await;
+
+    let body = create_key_with_body(
+        &client,
+        &base,
+        "admin",
+        serde_json::json!({
+            "scope": "admin",
+            "restricted_to_route": "GET /v1/usage"
+        }),
+    )
+    .await;
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let allowed = client
+        .get(format!("{base}/v1/usage"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert!(allowed.is_success());
+
+    let forbidden = client
+        .get(format!("{base}/v1/keys"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(forbidden.as_u16(), 403);
+}
+
+/// A project-bound key must present the matching project header.
+#[tokio::test]
+async fn restricted_key_requires_matching_project_header() {
+    let (client, base) = spawn_node(Some("admin"), Arc::new(KeyStore::new(None))).await;
+
+    let body = create_key_with_body(
+        &client,
+        &base,
+        "admin",
+        serde_json::json!({
+            "scope": "admin",
+            "restricted_to_route": "GET /v1/usage",
+            "restricted_to_project_id": "00000000-0000-0000-0000-00000000d001"
+        }),
+    )
+    .await;
+    let token = body["token"].as_str().unwrap().to_string();
+
+    let missing = client
+        .get(format!("{base}/v1/usage"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(missing.as_u16(), 403);
+
+    let wrong = client
+        .get(format!("{base}/v1/usage"))
+        .bearer_auth(&token)
+        .header(
+            "x-valori-project-id",
+            "00000000-0000-0000-0000-00000000d002",
+        )
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(wrong.as_u16(), 403);
+
+    let allowed = client
+        .get(format!("{base}/v1/usage"))
+        .bearer_auth(&token)
+        .header(
+            "x-valori-project-id",
+            "00000000-0000-0000-0000-00000000d001",
+        )
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert!(allowed.is_success());
+}
+
+/// A key with a zero-second TTL is immediately unusable.
+#[tokio::test]
+async fn expired_key_is_rejected() {
+    let (client, base) = spawn_node(Some("admin"), Arc::new(KeyStore::new(None))).await;
+
+    let body = create_key_with_body(
+        &client,
+        &base,
+        "admin",
+        serde_json::json!({
+            "scope": "admin",
+            "ttl_seconds": 0
+        }),
+    )
+    .await;
+    let token = body["token"].as_str().unwrap().to_string();
+    assert_eq!(body["expires_at"].as_u64(), body["created_at"].as_u64());
+
+    let status = client
+        .get(format!("{base}/v1/usage"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(status.as_u16(), 401);
 }

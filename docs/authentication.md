@@ -25,6 +25,33 @@ client.insert([0.1, 0.2, 0.3])
 
 The `token` parameter sets `Authorization: Bearer <value>` on every request.
 
+## Scoped API Keys
+
+`POST /v1/keys` can mint scoped bearer tokens. Use `scope` for the broad
+permission tier (`read_only`, `read_write`, or `admin`). For one-off
+automation, pass `ttl_seconds` to make the key expire automatically and
+`restricted_to_route` in the exact form `"METHOD /path"` to bind it to one
+route. For project-scoped operations, pass `restricted_to_project_id` and
+send the same id as the `x-valori-project-id` request header; the worker
+rejects the key when the header is missing or different.
+
+Example for project deletion cleanup:
+
+```json
+{
+  "scope": "admin",
+  "ttl_seconds": 300,
+  "restricted_to_route": "DELETE /v1/storage/project-data",
+  "restricted_to_project_id": "00000000-0000-0000-0000-00000000d001",
+  "description": "project-deletion cleanup"
+}
+```
+
+The destructive project-data deletion route deliberately does not accept the
+legacy `VALORI_AUTH_TOKEN` directly. Use the long-lived token only to mint the
+short-lived, route- and project-restricted key, then call the deletion route
+with that one-off key.
+
 ## curl example
 
 ```bash

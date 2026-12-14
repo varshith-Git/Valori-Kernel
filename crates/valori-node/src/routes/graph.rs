@@ -20,6 +20,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 
+use crate::api_keys::AuthContext;
+
 use valori_kernel::types::enums::{EdgeKind, NodeKind};
 use valori_kernel::types::id::NodeId;
 use valori_rag::graph::{Direction, GraphQuery, GraphQueryHit};
@@ -154,10 +156,34 @@ pub struct GraphQueryParams {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-async fn resolve<O: GraphOps>(ops: &O, collection: Option<&str>) -> Result<u16, Response> {
-    ops.resolve_collection(collection)
+/// WP2 B4/B5: resolves `collection` to a namespace id AND authorizes `ctx`
+/// against it in one place — every shared graph handler below goes through
+/// this, so adding the check here covers all of them at once. A caller with
+/// no explicit `collection` can only proceed if `ctx` is unrestricted
+/// (B5: a collection-scoped key must always name its collection; there is
+/// no implicit/default namespace it can fall back to).
+async fn resolve<O: GraphOps>(
+    ops: &O,
+    ctx: &AuthContext,
+    collection: Option<&str>,
+) -> Result<u16, Response> {
+    let ns = ops
+        .resolve_collection(collection)
         .await
-        .ok_or_else(|| crate::error_codes::collection_not_found(collection))
+        .ok_or_else(|| crate::error_codes::collection_not_found(collection))?;
+    authorize(ctx, collection)?;
+    Ok(ns)
+}
+
+/// `Err` on any disallowed access; never distinguishes "forbidden" from
+/// "not found" beyond the plain `FORBIDDEN` status, per B5's "no
+/// unauthorized resource discovery through error responses."
+fn authorize(ctx: &AuthContext, collection: Option<&str>) -> Result<(), Response> {
+    match collection {
+        Some(name) => ctx.authorize_collection(name),
+        None => ctx.authorize_collection_omitted(),
+    }
+    .map_err(|status| (status, Json(serde_json::json!({ "error": "forbidden" }))).into_response())
 }
 
 fn node_not_found(id: u32) -> Response {
@@ -172,6 +198,7 @@ fn node_not_found(id: u32) -> Response {
 
 pub async fn create_node<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     req: CreateNodeRequest,
 ) -> Result<Json<CreateNodeResponse>, Response> {
     let kind = NodeKind::from_u8(req.kind).ok_or_else(|| {
@@ -181,7 +208,7 @@ pub async fn create_node<O: GraphOps>(
         )
             .into_response()
     })?;
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let w = ops.create_node(ns, kind, req.record_id).await?;
     metrics::counter!("valori_graph_node_create_total", 1u64);
     Ok(Json(CreateNodeResponse {
@@ -192,6 +219,7 @@ pub async fn create_node<O: GraphOps>(
 
 pub async fn create_edge<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     req: CreateEdgeRequest,
 ) -> Result<Json<CreateEdgeResponse>, Response> {
     let kind = EdgeKind::from_u8(req.kind).ok_or_else(|| {
@@ -201,7 +229,7 @@ pub async fn create_edge<O: GraphOps>(
         )
             .into_response()
     })?;
-    let ns = resolve(ops, req.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let w = ops.create_edge(ns, req.from, req.to, kind).await?;
     metrics::counter!("valori_graph_edge_create_total", 1u64);
     Ok(Json(CreateEdgeResponse {
@@ -212,10 +240,11 @@ pub async fn create_edge<O: GraphOps>(
 
 pub async fn get_node<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     id: u32,
     q: CollectionQuery,
 ) -> Result<Json<GetNodeResponse>, Response> {
-    let ns = resolve(ops, q.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, q.collection.as_deref()).await?;
     match ops.get_node(ns, id).await? {
         Some(node) => Ok(Json(node)),
         None => Err(node_not_found(id)),
@@ -224,10 +253,11 @@ pub async fn get_node<O: GraphOps>(
 
 pub async fn delete_node<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     id: u32,
     q: CollectionQuery,
 ) -> Result<Json<DeleteNodeResponse>, Response> {
-    let ns = resolve(ops, q.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, q.collection.as_deref()).await?;
     if ops.get_node(ns, id).await?.is_none() {
         return Err(node_not_found(id));
     }
@@ -240,9 +270,10 @@ pub async fn delete_node<O: GraphOps>(
 
 pub async fn list_nodes<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     q: ListNodesQuery,
 ) -> Result<Json<ListNodesResponse>, Response> {
-    let ns = resolve(ops, q.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, q.collection.as_deref()).await?;
     let filtered: Vec<NodeInfo> = ops
         .list_nodes(ns)
         .await?
@@ -259,10 +290,11 @@ pub async fn list_nodes<O: GraphOps>(
 
 pub async fn get_edges<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     id: u32,
     q: CollectionQuery,
 ) -> Result<Json<GetEdgesResponse>, Response> {
-    let ns = resolve(ops, q.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, q.collection.as_deref()).await?;
     match ops.node_edges(ns, id).await? {
         Some(edges) => Ok(Json(GetEdgesResponse { edges })),
         None => Err(node_not_found(id)),
@@ -271,9 +303,10 @@ pub async fn get_edges<O: GraphOps>(
 
 pub async fn get_subgraph<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     q: SubgraphQuery,
 ) -> Result<Json<serde_json::Value>, Response> {
-    let ns = resolve(ops, q.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, q.collection.as_deref()).await?;
     let (nodes, edges) = ops.subgraph(ns, q.root, q.depth).await?;
     let node_count = nodes.as_array().map_or(0, |a| a.len());
     let edge_count = edges.as_array().map_or(0, |a| a.len());
@@ -294,6 +327,7 @@ fn bad_request(msg: String) -> Response {
 
 pub async fn query<O: GraphOps>(
     ops: &O,
+    ctx: &AuthContext,
     q: GraphQueryParams,
 ) -> Result<Json<GraphQueryResponse>, Response> {
     let direction = match q
@@ -320,7 +354,7 @@ pub async fn query<O: GraphOps>(
         .map(|v| NodeKind::from_u8(v).ok_or_else(|| bad_request(format!("unknown node kind: {v}"))))
         .transpose()?;
 
-    let ns = resolve(ops, q.collection.as_deref()).await?;
+    let ns = resolve(ops, ctx, q.collection.as_deref()).await?;
     let query = GraphQuery {
         start: NodeId(q.start),
         direction,
