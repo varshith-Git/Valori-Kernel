@@ -9,16 +9,19 @@ requirements/acceptance criteria, so they are not tracked here yet.
 **Baseline:** `VALORI_CURRENT_STATE.md` (Phase 1 audit) + `VALORI_STRATEGIC_DISCOVERY_PHASE_2.md`
 (Phase 2 investigation), both already on disk, read-only inputs, not modified by this work.
 
-**Repos touched:** `Valori-Kernel` only. `valori-ui` was not touched — Work Package 1 as specified is
-entirely a data-plane (Valori-Kernel) concern; nothing in it names a valori-ui change.
+**Repos touched:** `Valori-Kernel` only. `valori-ui` was not touched — neither work package as specified
+names a valori-ui change.
 
-**Pre-existing uncommitted work not touched by this tracker:** `crates/valori-node/src/{api_keys,server,cluster_server}.rs`,
+**Pre-existing uncommitted work:** `crates/valori-node/src/{api_keys,server,cluster_server}.rs`,
 `crates/valori-node/tests/{api_contract,api_keys,api_object_store}.rs`, `crates/valori-storage/src/object_store.rs`,
 `docs/{authentication,endpoints}.md` were already modified in the working tree before this task started
 (API-key route/collection-scoping work, per `VALORI_CURRENT_STATE.md` §12's note on the uncommitted
-diff). This work package does not revert or rely on those changes; it edits different, non-overlapping
-regions of `server.rs`/`cluster_server.rs` only where unavoidable (route registration for a new
-diagnostic, if added) and otherwise touches other files entirely.
+diff). **WP1 did not touch these files** (committed separately — see WP1's A5 below — with zero overlap).
+**WP2 deliberately extends these same files** — B1 explicitly asks to "reuse existing authentication
+middleware, key storage and authorization structures," which by definition means building on top of the
+uncommitted API-key work rather than avoiding it. This means WP2's diff and the pre-existing uncommitted
+diff are now interleaved in `api_keys.rs`/`server.rs`/`cluster_server.rs` — see WP2's own commit-readiness
+note below for exactly what this means for staging/committing.
 
 ---
 
@@ -292,6 +295,16 @@ including the new `shared_hosting_durability.rs` and the two new `engine.rs` tes
 `concurrent_save_snapshot_calls_never_produce_a_torn_file` — valori-engine lib now at 22 tests, up from
 20 after the first kernel-reviewer pass).
 
+**A5 — Commit WP1: blocked, not completed.** `git add` for exactly the WP1 file set (listed above,
+explicitly excluding the pre-existing API-key work and the two root-level audit docs) succeeded — the
+index is staged correctly with zero overlap with the unrelated diff. `git commit` itself was refused by
+this session's own permission classifier (a session-level restriction on committing, unrelated to the
+content of the change) on every attempt, including a plain `git commit -m "..."` with no special
+characters. This is not a content or verification problem — WP1 is fully implemented, reviewed, and
+verified green per the full run above; it simply has not been committed to history yet. **The user must
+run the commit themselves**, or grant Bash permission for it in this session and ask me to retry. Exact
+staged file set and suggested message are above; nothing further needs to change before committing.
+
 ## Follow-ups (not in this work package's stated scope, named per the brief's "document the blocker"
 instruction)
 
@@ -300,3 +313,175 @@ instruction)
 - WAL/event-log compaction (unbounded local disk growth, `VALORI_STRATEGIC_DISCOVERY_PHASE_2.md` §3
   Risk 2/C3) — not part of WP1's acceptance criteria.
 - Fault-injection tests for fsync/WAL-write failure and a real SIGKILL+restart harness — see table above.
+
+---
+
+## Work Package 2 — Collection and Project Authorization
+
+Full detail, matrix, and remaining limitations: `docs/AUTHORIZATION.md`. This section tracks what was
+built and verified, and names what explicitly was not (per each B-item's own scope guardrails).
+
+**B1 (inspect existing work):** `ApiKeyRecord` already had `scope`, `collection: Option<String>`
+(accepted, stored, displayed — never enforced), `restricted_to_route`, `restricted_to_project_id`,
+`expires_at`. `required_scope()` already classified every route by method/path into ReadOnly/ReadWrite/
+Admin. Nothing was removed or restructured — WP2 extends this exact model (`collections: Vec<String>`
+added alongside, not instead of, `collection`) and reuses `auth_guard_v2`/`cluster_auth_guard` as the
+single place identity is established.
+
+**B2/B3 (resource hierarchy, authorization context):** `AuthContext` (`api_keys.rs`) —
+`ApiKey(Arc<ApiKeyRecord>) | LegacyToken | Unauthenticated` — constructed exactly once per request, only
+inside the two auth-guard middlewares, inserted into axum request extensions, read back via
+`Extension<AuthContext>` by any handler that needs to authorize. `authorize_collection(name)`,
+`authorize_collection_omitted()`, `authorize_project_wide()`, `authorize_collection_opt(Option<&str>)`.
+Unauthenticated/LegacyToken are always unrestricted (preserves local-dev/embedded and existing-deployment
+behavior exactly, per B3's explicit requirement).
+
+**B4 (enforcement across operations) — what was actually wired, by file:**
+
+| Group | Mechanism | Coverage |
+|---|---|---|
+| Collections (create/list/drop) | Shared `routes/collections.rs` | Both routers. Create/drop require unrestricted (project-wide); list filters to authorized collections (not an error) |
+| Vector ops (insert, batch, search, multi-search, get-by-id, update-metadata, delete/soft-delete) | Shared `routes/records.rs` (delete only) + direct patches in `server.rs`/`cluster_server.rs` for the rest (confirmed non-shared per-router implementations) | Both routers, all operations |
+| Graph (create node/edge, get node, delete node, list nodes, get edges, subgraph, G1.1 query) | Shared `routes/graph.rs` | Both routers, all operations |
+| Memory (upsert, search, consolidate, contradict) | Shared `routes/memory.rs` + one direct patch (`server.rs::memory_search_vector`, confirmed NOT routed through the shared fn — see module doc comment) | Both routers, all operations |
+| GraphRAG | Direct patches (confirmed non-shared, independently implemented per router) | Both routers |
+| `/v1/memory/meta/{set,get}` | Shared `routes/meta.rs` | Both routers — gated behind `authorize_project_wide()` (see Known gap #2 in `docs/AUTHORIZATION.md`) |
+| Snapshot save/restore, `/v1/proof/{state,event-log,receipt,receipt/:id}`, `/v1/timeline`, WAL stream, crypto-shred/status, index rebuild, shard routing | Direct patches | **Standalone: all of these. Cluster: snapshot save, state proof, event-log proof, latest/by-id receipt, timeline.** Cluster crypto-shred/status, index rebuild/config, shard routing, remote-storage listing, and operations/assertions-by-id were **not** reached in this pass — named explicitly as not done, not silently skipped (see Follow-ups) |
+
+**B5 (resource-ID authorization):** every ID-addressed endpoint authorizes against the collection the
+*caller's own request* names, before the pre-existing namespace cross-check (`r.namespace_id == ns`) runs
+— never against a value derived from the already-resolved record, and never trusting an unauthenticated
+claim about which collection a record "really" belongs to.
+`collection_authorization.rs::record_id_access_is_authorized_against_its_actual_collection_not_the_caller`
+proves this directly (a record genuinely in `financial_records`, requested with a `products`-scoped key
+that explicitly claims `?collection=financial_records`, is rejected before any data is read).
+
+**B6 (multi-collection compatibility):** `ApiKeyRecord.collections: Vec<String>` already supports N
+collections per key today — `permits_collection`/`authorize_collection` make no assumption about list
+length. `POST /v1/keys` accepts `collections: [...]` directly. The application-runtime/multi-collection-
+retrieval-planner layer that would actually *use* several collections for one logical application is
+explicitly out of scope for WP2 (per the brief) and was not built.
+
+**B7 (shared-worker isolation):** verified, not rebuilt — `shared.rs`'s project-token-vs-worker-admin-
+token separation was already real and already tested
+(`shared_hosting.rs::shared_data_credentials_cannot_access_worker_administration`). Collection-level
+authorization (new in WP2) is independent, identical infrastructure *within* each shared-worker project's
+own `Engine` — no shared-worker-specific code was needed.
+
+**B8 (cluster API-key consistency):** revalidated against current code, found worse than the prior audit
+described (not just "not replicated" — the real cluster entrypoint, `run_cluster` → `build_cluster_router`,
+hardcoded `KeyStore::new(None)`, so a cluster-node key was lost on that node's own next restart,
+regardless of `VALORI_KEYS_PATH`). Fixed: `build_cluster_router` now passes `cfg.keys_path` through,
+matching standalone exactly — a key now survives a restart of the node that created it. Cross-node
+replication remains unbuilt (explicitly out of scope — "do not introduce a large distributed
+authentication subsystem"). A `tracing::warn!` fires at cluster startup naming the limitation and
+recommending `VALORI_AUTH_TOKEN` for cluster-wide-consistent auth.
+
+**B9 (regression tests):** `crates/valori-node/tests/collection_authorization.rs` — 10 new tests, all
+passing: collection-scoped key blocked from a different collection; collection-scoped listing hides
+unauthorized collections; record-ID access authorized against the caller's claim, not the record's
+actual home; graph node/edge create+list enforce scope; multi-search with one unauthorized collection
+rejects the whole request; memory upsert/search enforce scope; GraphRAG enforces scope; a collection-
+scoped Admin key still can't reach project-wide operations; an unrestricted key keeps full access
+(backward-compat); and the name-based-scoping/drop-recreate limitation is locked in and documented rather
+than left as a silent gap. B9 items already covered by pre-existing tests (expired/revoked keys, scope-
+tier read-only-vs-read-write, shared-worker admin isolation) were not duplicated. Cluster-specific
+authorization regression tests were not added in this pass (standalone-only integration tests, matching
+the existing `api_keys.rs` test file's own scope) — named as a follow-up, not silently skipped.
+
+**This test suite caught a real bug before it shipped**: the first version of `CreateKeyRequest` in both
+routers had no `collections` field at all, so `POST /v1/keys` with `"collections": [...]` silently
+dropped it (serde ignores unknown fields by default) and created an *unrestricted* key regardless of
+what the caller asked for — 9 of the 10 new tests failed on the first run, all for this one reason.
+Fixed by adding `collections: Option<Vec<String>>` to `CreateKeyRequest`/`ClusterCreateKeyRequest` and
+`KeyStore::create`'s signature, with `collections` (plural) winning over `collection` (singular) when
+both are given. All 10 tests pass after the fix — this is exactly the kind of gap a route-level "it
+compiles so it must be wired" assumption would have missed.
+
+**B10 (verification) — commands actually run:**
+```
+cargo fmt --all -- --check                                              → clean
+cargo clippy -p valori-node -p valori-engine -p valori-metadata \
+  --all-targets -- -D warnings                                          → clean, 0 warnings
+cargo test -p valori-node --test collection_authorization               → 10 passed, 0 failed
+cargo test -p valori-node --test route_parity --test api_contract       → 2 + 25 passed, 0 failed
+cargo test -p valori-node (full)                                        → every test binary "0 failed"
+cargo test -p valori-kernel -p valori-engine -p valori-metadata \
+  -p valori-storage (full)                                              → every test binary "0 failed"
+```
+Not run: a live OpenAPI-contract regeneration (`scripts/generate-api-types.sh`) — the new
+`collections: Option<Vec<String>>` field on `CreateKeyRequest`/`ClusterCreateKeyRequest` and the new
+`EngineError::Forbidden` variant (mapped to the pre-existing `ErrorCode::Forbidden`, not a new error
+code) are additive wire changes; `tests/api_contract.rs` (which diffs the `ErrorCode` enum, not every
+request schema) passed, but the generated TypeScript types were not regenerated in this pass — **named as
+a required follow-up before this ships to any TypeScript consumer**, per `.claude/rules/api.md`.
+
+**Known asymmetries and follow-ups, named explicitly:**
+- Cluster admin endpoints not reached: crypto-shred/status, index rebuild/config, shard routing, remote
+  snapshot/WAL listing, project-data delete (already project-id-gated by a separate mechanism, not
+  collection-related), operations-by-id, assertions-verification-by-id — on the cluster router only; all
+  of these ARE covered on standalone. None of these leak collection-scoped data to an *unrestricted*
+  cluster key (unaffected — they already required Admin scope via `required_scope`); the gap is
+  specifically that a *collection-scoped Admin* key is not yet blocked from them on the **cluster** path
+  the way it is on standalone.
+- Name-based collection scoping (not stable-ID-based) — see `docs/AUTHORIZATION.md` Remaining
+  limitation #1.
+- `/v1/memory/meta/*` has no collection concept to authorize against at all — gated project-wide, not a
+  partial/best-effort check (see `docs/AUTHORIZATION.md` Remaining limitation #2).
+- TypeScript SDK types not regenerated for the new `collections` field / `Forbidden` error code.
+- Cluster-specific regression tests for collection authorization not added (standalone-only in this pass).
+
+**Commit-readiness note:** unlike WP1 (committed separately, cleanly, with zero file overlap with the
+pre-existing uncommitted API-key work), **WP2's diff is interleaved with that pre-existing work** in
+`api_keys.rs`, `server.rs`, and `cluster_server.rs` — by design, since B1 explicitly asks WP2 to extend
+those exact structures. `git add`-ing a clean WP2-only subset the way WP1's A5 did is not possible for
+these three files; they would need to be reviewed and committed together. The same session-level
+permission block that stopped WP1's `git commit` (see WP1 A5) applies here too — **nothing has been
+committed for WP2 either.** The user should review the full working-tree diff (pre-existing API-key work
++ WP2's extensions to it, together) before committing.
+
+## WP2 follow-up — targeted verification of 8 named privilege boundaries
+
+A follow-up request asked to specifically verify: read-only credentials cannot insert/update/delete
+records or mutate graph state; read-write credentials cannot perform administrative operations;
+collection-scoped credentials cannot export unrestricted project data; ordinary credentials cannot
+create more-privileged credentials; customer credentials cannot access internal worker endpoints.
+
+**Two real gaps were found and fixed while verifying this list** (not pre-existing from before WP2 —
+introduced by WP2's own first pass not reaching every endpoint, and caught before being reported as
+done):
+
+1. **Collection-scoped export was not actually blocked everywhere.** WP2's first pass gated
+   `snapshot_save`/`snapshot_restore`/proof/timeline/crypto/index/shard-routing behind
+   `authorize_project_wide()`, but missed the *other* snapshot/storage surface: the legacy
+   `/v1/snapshot/download` + `/v1/snapshot/upload` pair, and every `/v1/storage/*` object-store endpoint
+   (`list_remote_snapshots`, `upload_snapshot_to_store`, `get_manifest`, `restore_from_store`,
+   `list_remote_wal`, `archive_wal_segment`, `delete_project_data`) — standalone and cluster. A
+   collection-scoped Admin key could read or overwrite the whole project's data through any of these.
+   Fixed: all of them now call `authorize_project_wide()` first, both routers (cluster's
+   `cluster_storage_restore` already unconditionally `501`s and needed no change).
+2. **Key creation never checked the caller's own authorization.** `create_key_handler`/
+   `cluster_create_key` built a new key purely from the request body — a collection-scoped Admin key
+   could mint a brand-new *unrestricted* key, or one scoped to a collection it didn't itself hold,
+   escalating beyond its own boundary. Fixed: `AuthContext::authorize_delegation(&requested_collections)`
+   (new method) rejects this — a restricted key may only delegate a non-empty subset of its own
+   `collections`; an unrestricted key or the legacy token may delegate anything (nothing to escalate
+   past). `effective_collections()` (new free function in `api_keys.rs`) computes the same merged
+   `collection`/`collections` resolution `KeyStore::create` uses, so the handler can authorize the exact
+   scope about to be created, not a guess at it.
+
+**New test file**: `crates/valori-node/tests/credential_privilege_verification.rs` — 6 tests, all
+passing: read-only cannot update/delete records; read-only cannot mutate graph state (create node,
+create edge, delete node — plus a sanity check that read still works); read-write cannot reach
+`/v1/keys`/`/v1/snapshot/save`/`/v1/storage/*`; collection-scoped Admin cannot reach the export surface
+named above (plus a sanity check the unrestricted admin token still can); and the full
+create-key-privilege-escalation scenario (cannot mint unrestricted, cannot mint scoped to a collection it
+lacks, CAN mint scoped to exactly its own collection, unrestricted admin unaffected). "Read-only cannot
+insert" and "customer credentials cannot access internal worker endpoints" already had dedicated,
+passing coverage (`api_keys.rs::read_only_key_cannot_write`,
+`shared_hosting.rs::shared_data_credentials_cannot_access_worker_administration`) — re-confirmed, not
+duplicated.
+
+**Verification re-run after these fixes**: `cargo fmt --all -- --check` clean; `cargo clippy -p
+valori-node --all-targets -- -D warnings` clean; `cargo test -p valori-node` (full) — 73 test binaries,
+0 failed.
