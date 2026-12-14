@@ -48,6 +48,7 @@ use opendal::Operator;
 use std::path::Path;
 use std::sync::Arc;
 use thiserror::Error;
+use tokio::sync::Mutex;
 
 #[derive(Debug, Error)]
 pub enum ObjectStoreError {
@@ -85,6 +86,38 @@ pub struct WalEntry {
     pub key: String,
     /// Segment size in bytes.
     pub size_bytes: u64,
+}
+
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectDataDeletionReport {
+    pub deleted_key_count: usize,
+    pub failed_key_count: usize,
+    pub errors: Vec<ProjectDataDeletionError>,
+}
+
+impl ProjectDataDeletionReport {
+    pub fn fully_cleaned(&self) -> bool {
+        self.failed_key_count == 0
+    }
+}
+
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ProjectDataDeletionError {
+    pub key: String,
+    pub error: String,
+}
+
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ProjectDataDeletionMarker {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provisioning_generation: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deletion_execution_id: Option<String>,
 }
 
 /// Current schema version for [`SnapshotManifest`]. Bump only when the
@@ -127,6 +160,7 @@ pub struct ObjectStoreBackend {
     /// Optional key prefix — everything is stored under `{prefix}/snapshots/`
     /// and `{prefix}/wal/`. Empty string means store at root.
     prefix: String,
+    project_data_lock: Mutex<()>,
 }
 
 impl ObjectStoreBackend {
@@ -233,7 +267,11 @@ impl ObjectStoreBackend {
                 .ok()
                 .filter(|s| !s.is_empty());
             let op = Self::s3_operator(bucket, &region, endpoint.as_deref())?;
-            Ok(Self { op, prefix })
+            Ok(Self {
+                op,
+                prefix,
+                project_data_lock: Mutex::new(()),
+            })
         } else if let Some(rest) = url.strip_prefix("b2://") {
             let (bucket, prefix) = Self::split_bucket_prefix(rest);
 
@@ -257,7 +295,11 @@ impl ObjectStoreBackend {
                 .unwrap_or_else(|| Self::b2_endpoint(&region));
 
             let op = Self::s3_operator(bucket, &region, Some(&endpoint))?;
-            Ok(Self { op, prefix })
+            Ok(Self {
+                op,
+                prefix,
+                project_data_lock: Mutex::new(()),
+            })
         } else if let Some(root) = url.strip_prefix("file://") {
             std::fs::create_dir_all(root)
                 .map_err(|e| ObjectStoreError::Build(format!("create_dir_all {root}: {e}")))?;
@@ -268,6 +310,7 @@ impl ObjectStoreBackend {
             Ok(Self {
                 op,
                 prefix: String::new(),
+                project_data_lock: Mutex::new(()),
             })
         } else {
             Err(ObjectStoreError::Build(format!(
@@ -344,6 +387,177 @@ impl ObjectStoreBackend {
         }
     }
 
+    fn deletion_marker_key(&self) -> String {
+        if self.prefix.is_empty() {
+            ".valori-project-deleted.json".to_string()
+        } else {
+            format!("{}/.valori-project-deleted.json", self.prefix)
+        }
+    }
+
+    fn project_data_roots(&self) -> Vec<String> {
+        vec![self.snap_dir(), self.wal_dir(), self.manifest_key()]
+    }
+
+    async fn is_project_deleted_unlocked(&self) -> Result<bool, ObjectStoreError> {
+        match self.op.stat(&self.deletion_marker_key()).await {
+            Ok(_) => Ok(true),
+            Err(e) if e.kind() == opendal::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    async fn ensure_project_active_unlocked(&self) -> Result<(), ObjectStoreError> {
+        if self.is_project_deleted_unlocked().await? {
+            return Err(ObjectStoreError::Io(
+                "project data is deletion-fenced".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    async fn read_project_deletion_marker_unlocked(
+        &self,
+    ) -> Result<Option<serde_json::Value>, ObjectStoreError> {
+        match self.op.read(&self.deletion_marker_key()).await {
+            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes.to_vec())
+                .map(Some)
+                .map_err(|e| ObjectStoreError::Io(format!("decoding deletion marker: {e}"))),
+            Err(e) if e.kind() == opendal::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn marker_generation(marker: &serde_json::Value) -> Option<i64> {
+        marker
+            .get("provisioning_generation")
+            .and_then(|value| value.as_i64())
+    }
+
+    fn marker_execution_id(marker: &serde_json::Value) -> Option<&str> {
+        marker
+            .get("deletion_execution_id")
+            .and_then(|value| value.as_str())
+    }
+
+    fn should_preserve_existing_marker(
+        existing: &serde_json::Value,
+        incoming: &ProjectDataDeletionMarker,
+    ) -> bool {
+        let existing_generation = Self::marker_generation(existing);
+        match (existing_generation, incoming.provisioning_generation) {
+            (Some(existing_generation), Some(incoming_generation))
+                if existing_generation > incoming_generation =>
+            {
+                true
+            }
+            (Some(existing_generation), Some(incoming_generation))
+                if existing_generation == incoming_generation =>
+            {
+                let existing_execution = Self::marker_execution_id(existing);
+                let incoming_execution = incoming.deletion_execution_id.as_deref();
+                existing_execution.is_some()
+                    && incoming_execution.is_some()
+                    && existing_execution != incoming_execution
+            }
+            _ => false,
+        }
+    }
+
+    async fn mark_project_deleted_unlocked(
+        &self,
+        marker: &ProjectDataDeletionMarker,
+    ) -> Result<(), ObjectStoreError> {
+        if let Some(existing) = self.read_project_deletion_marker_unlocked().await? {
+            if Self::should_preserve_existing_marker(&existing, marker) {
+                return Ok(());
+            }
+        }
+
+        let payload = serde_json::json!({
+            "deleted": true,
+            "deleted_at": std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+            "format": "valori-project-deletion-marker/v1",
+            "project_id": marker.project_id,
+            "provisioning_generation": marker.provisioning_generation,
+            "deletion_execution_id": marker.deletion_execution_id
+        });
+        let bytes = serde_json::to_vec(&payload)
+            .map_err(|e| ObjectStoreError::Io(format!("encoding deletion marker: {e}")))?;
+        self.op
+            .write(&self.deletion_marker_key(), Bytes::from(bytes))
+            .await?;
+        Ok(())
+    }
+
+    /// Delete every object this backend can create for one project.
+    ///
+    /// The backend's configured prefix is the project boundary in dedicated
+    /// deployments (`s3://bucket/projects/<project_id>`). When no prefix is
+    /// configured, cleanup still only touches the canonical Valori roots
+    /// (`snapshots/`, `wal/`, and `manifest.json`) rather than the storage
+    /// backend's whole root.
+    pub async fn delete_all_project_data(
+        &self,
+    ) -> Result<ProjectDataDeletionReport, ObjectStoreError> {
+        self.delete_all_project_data_with_marker(ProjectDataDeletionMarker::default())
+            .await
+    }
+
+    /// Delete every object this backend can create for one project, then write
+    /// a durable marker tied to the control-plane deletion execution.
+    pub async fn delete_all_project_data_with_marker(
+        &self,
+        marker: ProjectDataDeletionMarker,
+    ) -> Result<ProjectDataDeletionReport, ObjectStoreError> {
+        let _guard = self.project_data_lock.lock().await;
+        let mut keys = Vec::new();
+        for root in self.project_data_roots() {
+            if root.ends_with('/') {
+                match self.op.list(&root).await {
+                    Ok(entries) => {
+                        keys.extend(
+                            entries
+                                .iter()
+                                .map(|entry| entry.path())
+                                .filter(|path| !path.ends_with('/'))
+                                .map(str::to_string),
+                        );
+                    }
+                    Err(e) if e.kind() == opendal::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                }
+            } else {
+                keys.push(root);
+            }
+        }
+        keys.sort();
+        keys.dedup();
+
+        let mut deleted_key_count = 0usize;
+        let mut errors = Vec::new();
+        for key in keys {
+            match self.op.delete(&key).await {
+                Ok(()) => deleted_key_count += 1,
+                Err(e) if e.kind() == opendal::ErrorKind::NotFound => {}
+                Err(e) => errors.push(ProjectDataDeletionError {
+                    key,
+                    error: e.to_string(),
+                }),
+            }
+        }
+        self.mark_project_deleted_unlocked(&marker).await?;
+
+        Ok(ProjectDataDeletionReport {
+            deleted_key_count,
+            failed_key_count: errors.len(),
+            errors,
+        })
+    }
+
     // ── Snapshot operations ───────────────────────────────────────────────────
 
     /// Upload `data` to object store.  Writes two objects:
@@ -353,6 +567,16 @@ impl ObjectStoreBackend {
     ///
     /// Returns the `.snap` object key.
     pub async fn upload_snapshot(
+        &self,
+        data: &[u8],
+        state_hash: &str,
+    ) -> Result<String, ObjectStoreError> {
+        let _guard = self.project_data_lock.lock().await;
+        self.ensure_project_active_unlocked().await?;
+        self.upload_snapshot_unlocked(data, state_hash).await
+    }
+
+    async fn upload_snapshot_unlocked(
         &self,
         data: &[u8],
         state_hash: &str,
@@ -396,7 +620,9 @@ impl ObjectStoreBackend {
         state_hash: &str,
         node_version: &str,
     ) -> Result<SnapshotEntry, ObjectStoreError> {
-        let key = self.upload_snapshot(data, state_hash).await?;
+        let _guard = self.project_data_lock.lock().await;
+        self.ensure_project_active_unlocked().await?;
+        let key = self.upload_snapshot_unlocked(data, state_hash).await?;
         let epoch_secs = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -409,7 +635,7 @@ impl ObjectStoreBackend {
         };
 
         let wal_segments = self.list_wal_segments().await.unwrap_or_default();
-        self.write_manifest(Some(&entry), wal_segments, node_version)
+        self.write_manifest_unlocked(Some(&entry), wal_segments, node_version)
             .await?;
 
         Ok(entry)
@@ -419,6 +645,18 @@ impl ObjectStoreBackend {
     /// that only changed one field (e.g. a fresh WAL archive, snapshot
     /// unchanged) must pass the current `current_snapshot` back in.
     pub async fn write_manifest(
+        &self,
+        current_snapshot: Option<&SnapshotEntry>,
+        wal_segments: Vec<WalEntry>,
+        node_version: &str,
+    ) -> Result<(), ObjectStoreError> {
+        let _guard = self.project_data_lock.lock().await;
+        self.ensure_project_active_unlocked().await?;
+        self.write_manifest_unlocked(current_snapshot, wal_segments, node_version)
+            .await
+    }
+
+    async fn write_manifest_unlocked(
         &self,
         current_snapshot: Option<&SnapshotEntry>,
         wal_segments: Vec<WalEntry>,
@@ -540,6 +778,15 @@ impl ObjectStoreBackend {
     /// The segment is read from disk and uploaded to `wal/{filename}`.
     /// Returns the object key.
     pub async fn archive_wal_segment(&self, local_path: &Path) -> Result<String, ObjectStoreError> {
+        let _guard = self.project_data_lock.lock().await;
+        self.ensure_project_active_unlocked().await?;
+        self.archive_wal_segment_unlocked(local_path).await
+    }
+
+    async fn archive_wal_segment_unlocked(
+        &self,
+        local_path: &Path,
+    ) -> Result<String, ObjectStoreError> {
         let name = local_path
             .file_name()
             .and_then(|n| n.to_str())
@@ -654,6 +901,207 @@ mod tests {
 
         let downloaded = backend.download_snapshot(&key).await.unwrap();
         assert_eq!(downloaded, b"fake snapshot bytes");
+    }
+
+    async fn read_marker(backend: &ObjectStoreBackend) -> serde_json::Value {
+        let bytes = backend
+            .op
+            .read(&backend.deletion_marker_key())
+            .await
+            .unwrap();
+        serde_json::from_slice(&bytes.to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn deletion_marker_survives_cleanup_and_blocks_late_uploads() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend =
+            ObjectStoreBackend::from_url(&format!("file://{}", dir.path().display())).unwrap();
+
+        backend
+            .upload_snapshot_and_update_manifest(b"before delete", "aaaa1111", "1.0.0")
+            .await
+            .unwrap();
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(7),
+                deletion_execution_id: Some("exec-a".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let marker = read_marker(&backend).await;
+        assert_eq!(marker["deleted"].as_bool(), Some(true));
+        assert_eq!(marker["project_id"].as_str(), Some("project-a"));
+        assert_eq!(marker["provisioning_generation"].as_i64(), Some(7));
+        assert_eq!(marker["deletion_execution_id"].as_str(), Some("exec-a"));
+
+        let late_upload = backend
+            .upload_snapshot_and_update_manifest(b"after delete", "bbbb2222", "1.0.0")
+            .await;
+        assert!(
+            late_upload.is_err(),
+            "marker must fence late snapshot uploads after cleanup"
+        );
+    }
+
+    #[tokio::test]
+    async fn deletion_marker_blocks_late_wal_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend =
+            ObjectStoreBackend::from_url(&format!("file://{}", dir.path().display())).unwrap();
+        let wal_src = dir.path().join("wal-src");
+        std::fs::create_dir_all(&wal_src).unwrap();
+        let segment = wal_src.join("events.log.000002");
+        std::fs::write(&segment, b"wal bytes").unwrap();
+
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(7),
+                deletion_execution_id: Some("exec-a".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let late_archive = backend.archive_wal_segment(&segment).await;
+        assert!(
+            late_archive.is_err(),
+            "marker must fence late WAL archive uploads after cleanup"
+        );
+    }
+
+    #[tokio::test]
+    async fn corrupt_deletion_marker_fails_closed_for_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend =
+            ObjectStoreBackend::from_url(&format!("file://{}", dir.path().display())).unwrap();
+        std::fs::write(
+            dir.path().join(".valori-project-deleted.json"),
+            b"{not-json",
+        )
+        .unwrap();
+
+        let late_upload = backend
+            .upload_snapshot_and_update_manifest(b"after corrupt marker", "cccc3333", "1.0.0")
+            .await;
+        assert!(
+            late_upload.is_err(),
+            "a corrupt marker is still a deletion fence and must not permit writes"
+        );
+    }
+
+    #[tokio::test]
+    async fn newer_deletion_marker_is_not_weakened_by_stale_retry() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend =
+            ObjectStoreBackend::from_url(&format!("file://{}", dir.path().display())).unwrap();
+
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(9),
+                deletion_execution_id: Some("exec-new".to_string()),
+            })
+            .await
+            .unwrap();
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(8),
+                deletion_execution_id: Some("exec-stale".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let marker = read_marker(&backend).await;
+        assert_eq!(marker["provisioning_generation"].as_i64(), Some(9));
+        assert_eq!(marker["deletion_execution_id"].as_str(), Some("exec-new"));
+    }
+
+    #[tokio::test]
+    async fn same_generation_different_execution_cannot_overwrite_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend =
+            ObjectStoreBackend::from_url(&format!("file://{}", dir.path().display())).unwrap();
+
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(10),
+                deletion_execution_id: Some("exec-original".to_string()),
+            })
+            .await
+            .unwrap();
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(10),
+                deletion_execution_id: Some("exec-overlap".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let marker = read_marker(&backend).await;
+        assert_eq!(marker["provisioning_generation"].as_i64(), Some(10));
+        assert_eq!(
+            marker["deletion_execution_id"].as_str(),
+            Some("exec-original")
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_with_higher_generation_can_refresh_marker_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let backend =
+            ObjectStoreBackend::from_url(&format!("file://{}", dir.path().display())).unwrap();
+
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(11),
+                deletion_execution_id: Some("exec-a".to_string()),
+            })
+            .await
+            .unwrap();
+        backend
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("project-a".to_string()),
+                provisioning_generation: Some(12),
+                deletion_execution_id: Some("exec-b".to_string()),
+            })
+            .await
+            .unwrap();
+
+        let marker = read_marker(&backend).await;
+        assert_eq!(marker["provisioning_generation"].as_i64(), Some(12));
+        assert_eq!(marker["deletion_execution_id"].as_str(), Some("exec-b"));
+    }
+
+    #[tokio::test]
+    async fn project_marker_does_not_affect_sibling_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_a =
+            ObjectStoreBackend::from_url(&format!("file://{}/projects/a", dir.path().display()))
+                .unwrap();
+        let project_b =
+            ObjectStoreBackend::from_url(&format!("file://{}/projects/b", dir.path().display()))
+                .unwrap();
+
+        project_a
+            .delete_all_project_data_with_marker(ProjectDataDeletionMarker {
+                project_id: Some("a".to_string()),
+                provisioning_generation: Some(1),
+                deletion_execution_id: Some("exec-a".to_string()),
+            })
+            .await
+            .unwrap();
+
+        project_b
+            .upload_snapshot_and_update_manifest(b"project b", "bbbb2222", "1.0.0")
+            .await
+            .expect("sibling prefix must remain writable");
     }
 
     // ── URL parsing ───────────────────────────────────────────────────────
