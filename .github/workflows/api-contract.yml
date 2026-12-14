@@ -78,6 +78,16 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # @valori/studio is an npm workspace member ("*" in package.json), so
+      # `npm ci` above always resolves it to the local ./studio symlink, never
+      # the npm registry — but that symlink only has types/JS once studio's
+      # own build has run. Its dist/ is gitignored, so step 7c's `tsc` fails
+      # to resolve `@valori/studio` for every importer without this (same
+      # step ci.yml's own "ui typecheck" job runs for the same reason).
+      - name: Build @valori/studio
+        working-directory: ui
+        run: npm run build --workspace=studio
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
