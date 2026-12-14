@@ -9,13 +9,13 @@ signatures named in `docs/api/phase-api-3-route-manifest.json`.
 
 | Metric | Value |
 |---|---|
-| public operations | 76 |
-| complete | 76 |
+| public operations | 77 |
+| complete | 77 |
 | incomplete | 0 |
-| operations with request body | 38 |
-| complete requests | 38 |
+| operations with request body | 39 |
+| complete requests | 39 |
 | incomplete requests | 0 |
-| complete responses | 76 |
+| complete responses | 77 |
 | incomplete responses | 0 |
 | untyped parameters | 0 |
 | parameter mismatches | 0 |
@@ -96,6 +96,7 @@ None. Every public operation carries a complete HTTP contract.
 | `upload_snapshot` | POST | `/v1/snapshot/upload` | BearerAuth | SnapshotBytes | 200:empty | 400, 401, 403 | COMPLETE |
 | `soft_delete_record` | POST | `/v1/soft-delete` | BearerAuth | DeleteRecordRequest | 200:DeleteRecordResponse | 400, 401, 403, 404, 500 | COMPLETE |
 | `get_storage_manifest` | GET | `/v1/storage/manifest` | BearerAuth | — | 200:ManifestResponse | 400, 401, 403 | COMPLETE |
+| `delete_project_data` | DELETE | `/v1/storage/project-data` | BearerAuth | DeleteProjectDataRequest | 200:DeleteProjectDataResponse | 400, 401, 403, 412, 500 | COMPLETE |
 | `list_object_store_snapshots` | GET | `/v1/storage/snapshots` | BearerAuth | — | 200:ListRemoteSnapshotsResponse | 400, 401, 403 | COMPLETE |
 | `restore_snapshot_from_object_store` | POST | `/v1/storage/snapshots/restore` | BearerAuth | RestoreFromStoreRequest | 200:RestoreFromStoreResponse | 400, 401, 403, 502 | COMPLETE |
 | `upload_snapshot_to_object_store` | POST | `/v1/storage/snapshots/upload` | BearerAuth | — | 200:StorageSnapshotUploadResponse | 400, 401, 403, 502 | COMPLETE |

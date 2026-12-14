@@ -617,6 +617,40 @@ components:
       required:
       - success
       type: object
+    DeleteProjectDataRequest:
+      properties:
+        deletion_execution_id:
+          type: string
+        project_id:
+          type: string
+        provisioning_generation:
+          format: int64
+          type: integer
+      required:
+      - project_id
+      - provisioning_generation
+      - deletion_execution_id
+      type: object
+    DeleteProjectDataResponse:
+      properties:
+        deleted_key_count:
+          minimum: 0
+          type: integer
+        errors:
+          items:
+            $ref: '#/components/schemas/ProjectDataDeletionError'
+          type: array
+        failed_key_count:
+          minimum: 0
+          type: integer
+        fully_cleaned:
+          type: boolean
+      required:
+      - deleted_key_count
+      - failed_key_count
+      - fully_cleaned
+      - errors
+      type: object
     DeleteRecordRequest:
       properties:
         collection:
@@ -2955,6 +2989,16 @@ components:
       - slots_used
       - capacity
       - fill_pct
+      type: object
+    ProjectDataDeletionError:
+      properties:
+        error:
+          type: string
+        key:
+          type: string
+      required:
+      - key
+      - error
       type: object
     Receipt:
       description: |-
@@ -7319,6 +7363,60 @@ paths:
       security:
       - BearerAuth: []
       summary: Read the object-store manifest
+      tags:
+      - storage
+      x-required-scope: admin
+      x-sdk: true
+  /v1/storage/project-data:
+    delete:
+      description: 'Idempotent: deletes every snapshot/WAL/manifest object this worker''s object-store backend can reach, then writes a durable, generation-ordered deletion marker that fences any late write from a stale retry of the same (or an earlier) provisioning generation. Requires an unrestricted key (`authorize_project_wide`) and that `project_id` matches this worker''s configured `VALORI_PROJECT_ID`.'
+      operationId: delete_project_data
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeleteProjectDataRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteProjectDataResponse'
+          description: Cleanup report (idempotent on repeat calls)
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Object store not configured, or an invalid deletion context was supplied
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`.'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'The presented key authenticated but its scope does not satisfy this operation''s `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`.'
+        '412':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: This worker has no `VALORI_PROJECT_ID` configured
+        '500':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Object store cleanup failed
+      security:
+      - BearerAuth: []
+      summary: Delete this worker's project-scoped object-store data
       tags:
       - storage
       x-required-scope: admin

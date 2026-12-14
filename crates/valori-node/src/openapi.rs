@@ -666,6 +666,7 @@ impl Modify for SecurityAddon {
         crate::server::get_manifest,
         crate::server::list_remote_wal,
         crate::server::archive_wal_segment,
+        crate::server::delete_project_data,
         // ── ingest ──────────────────────────────────────────────────────────
         crate::ingest::ingest,
         crate::ingest::ingest_update,
@@ -819,9 +820,12 @@ impl Modify for SecurityAddon {
         crate::server::ListRemoteWalResponse,
         crate::server::ArchiveWalRequest,
         crate::server::ArchiveWalResponse,
+        crate::server::DeleteProjectDataRequest,
+        crate::server::DeleteProjectDataResponse,
         valori_storage::object_store::SnapshotEntry,
         valori_storage::object_store::WalEntry,
         valori_storage::object_store::SnapshotManifest,
+        valori_storage::object_store::ProjectDataDeletionError,
         // ── ingest ──────────────────────────────────────────────────────────
         crate::ingest::IngestRequest,
         crate::ingest::IngestResponse,

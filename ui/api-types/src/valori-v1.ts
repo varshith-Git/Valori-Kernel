@@ -1187,6 +1187,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/storage/project-data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete this worker's project-scoped object-store data
+         * @description Idempotent: deletes every snapshot/WAL/manifest object this worker's object-store backend can reach, then writes a durable, generation-ordered deletion marker that fences any late write from a stale retry of the same (or an earlier) provisioning generation. Requires an unrestricted key (`authorize_project_wide`) and that `project_id` matches this worker's configured `VALORI_PROJECT_ID`.
+         */
+        delete: operations["delete_project_data"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/storage/snapshots": {
         parameters: {
             query?: never;
@@ -1737,6 +1757,18 @@ export interface components {
              */
             log_index?: number | null;
             success: boolean;
+        };
+        DeleteProjectDataRequest: {
+            deletion_execution_id: string;
+            project_id: string;
+            /** Format: int64 */
+            provisioning_generation: number;
+        };
+        DeleteProjectDataResponse: {
+            deleted_key_count: number;
+            errors: components["schemas"]["ProjectDataDeletionError"][];
+            failed_key_count: number;
+            fully_cleaned: boolean;
         };
         DeleteRecordRequest: {
             collection?: string | null;
@@ -2888,6 +2920,10 @@ export interface components {
             live: number;
             /** @description Slab slots consumed, including tombstones. */
             slots_used: number;
+        };
+        ProjectDataDeletionError: {
+            error: string;
+            key: string;
         };
         /**
          * @description The unified proof of one completed Operation, as it crosses the wire.
@@ -7053,6 +7089,75 @@ export interface operations {
             };
             /** @description The presented key authenticated but its scope does not satisfy this operation's `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    delete_project_data: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteProjectDataRequest"];
+            };
+        };
+        responses: {
+            /** @description Cleanup report (idempotent on repeat calls) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteProjectDataResponse"];
+                };
+            };
+            /** @description Object store not configured, or an invalid deletion context was supplied */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The presented key authenticated but its scope does not satisfy this operation's `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description This worker has no `VALORI_PROJECT_ID` configured */
+            412: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Object store cleanup failed */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

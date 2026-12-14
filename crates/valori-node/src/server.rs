@@ -4402,10 +4402,13 @@ pub(crate) struct DeleteProjectDataResponse {
     errors: Vec<crate::object_store::ProjectDataDeletionError>,
 }
 
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 #[derive(serde::Deserialize)]
-struct DeleteProjectDataRequest {
+pub(crate) struct DeleteProjectDataRequest {
+    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     project_id: valori_domain::ProjectId,
     provisioning_generation: i64,
+    #[cfg_attr(feature = "utoipa", schema(value_type = String))]
     deletion_execution_id: uuid::Uuid,
 }
 
@@ -4803,6 +4806,23 @@ async fn archive_wal_segment(
     Ok(Json(ArchiveWalResponse { key, size_bytes }))
 }
 
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    delete,
+    path = "/v1/storage/project-data",
+    operation_id = "delete_project_data",
+    tag = "storage",
+    summary = "Delete this worker's project-scoped object-store data",
+    description = "Idempotent: deletes every snapshot/WAL/manifest object this worker's object-store backend can reach, then writes a durable, generation-ordered deletion marker that fences any late write from a stale retry of the same (or an earlier) provisioning generation. Requires an unrestricted key (`authorize_project_wide`) and that `project_id` matches this worker's configured `VALORI_PROJECT_ID`.",
+    request_body = DeleteProjectDataRequest,
+    security(("BearerAuth" = [])),
+    responses(
+        (status = 200, description = "Cleanup report (idempotent on repeat calls)", body = DeleteProjectDataResponse),
+        (status = 400, description = "Object store not configured, or an invalid deletion context was supplied", body = ApiError),
+        (status = 403, description = "Caller lacks project-wide authorization, or `project_id` does not match this worker", body = ApiError),
+        (status = 412, description = "This worker has no `VALORI_PROJECT_ID` configured", body = ApiError),
+        (status = 500, description = "Object store cleanup failed", body = ApiError),
+    ),
+))]
 /// `DELETE /v1/storage/project-data` — idempotently remove this worker's
 /// project-scoped object-store data.
 async fn delete_project_data(

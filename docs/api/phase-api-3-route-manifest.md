@@ -8,11 +8,11 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 
 ## Totals
 
-- Routes discovered: **103**
-- Public SDK routes: **76**
-- Public routes with `#[utoipa::path]`: **76**
-- Standalone-registered: 95
-- Cluster-registered: 95
+- Routes discovered: **104**
+- Public SDK routes: **77**
+- Public routes with `#[utoipa::path]`: **77**
+- Standalone-registered: 96
+- Cluster-registered: 96
 
 ## By classification
 
@@ -21,7 +21,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `ADMIN` | 7 | no |
 | `DEPRECATED` | 14 | no |
 | `OPERATOR_INTERNAL` | 6 | no |
-| `PUBLIC_SDK` | 75 | yes |
+| `PUBLIC_SDK` | 76 | yes |
 | `PUBLIC_UNAUTH` | 1 | yes |
 
 ## Routes
@@ -115,6 +115,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `POST` | `/v1/snapshot/upload` | `restore` | PUBLIC_SDK | standalone | yes |
 | `POST` | `/v1/soft-delete` | `soft_delete_record` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/storage/manifest` | `get_manifest` | PUBLIC_SDK | cluster, standalone | yes |
+| `DELETE` | `/v1/storage/project-data` | `delete_project_data` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/storage/snapshots` | `list_remote_snapshots` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/storage/snapshots/restore` | `restore_from_store` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/storage/snapshots/upload` | `upload_snapshot_to_store` | PUBLIC_SDK | cluster, standalone | yes |

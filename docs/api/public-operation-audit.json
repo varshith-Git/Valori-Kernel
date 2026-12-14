@@ -4,13 +4,13 @@
   "contract": "api/openapi/valori-v1.yaml",
   "openapi_version": "3.1.0",
   "totals": {
-    "public_operations": 76,
-    "complete": 76,
+    "public_operations": 77,
+    "complete": 77,
     "incomplete": 0,
-    "operations_with_request_body": 38,
-    "complete_requests": 38,
+    "operations_with_request_body": 39,
+    "complete_requests": 39,
     "incomplete_requests": 0,
-    "complete_responses": 76,
+    "complete_responses": 77,
     "incomplete_responses": 0,
     "untyped_parameters": 0,
     "parameter_mismatches": 0,
@@ -3494,6 +3494,64 @@
       "errors_not_api_error": [],
       "source_crosscheck": {
         "has_body_extractor": false,
+        "has_query_extractor": false,
+        "has_path_extractor": false,
+        "has_header_extractor": false
+      },
+      "findings": [],
+      "notes": [],
+      "completeness_status": "COMPLETE"
+    },
+    {
+      "operationId": "delete_project_data",
+      "method": "DELETE",
+      "path": "/v1/storage/project-data",
+      "classification": "PUBLIC_SDK",
+      "handler": "delete_project_data",
+      "source_file": "crates/valori-node/src/server.rs",
+      "modes": [
+        "cluster",
+        "standalone"
+      ],
+      "security": [
+        "BearerAuth"
+      ],
+      "required_scope": "admin",
+      "path_parameters": [],
+      "query_parameters": [],
+      "header_parameters": [],
+      "untyped_parameters": [],
+      "request_body_present": true,
+      "request_media_type": "application/json",
+      "request_schema": "DeleteProjectDataRequest",
+      "request_body_required": true,
+      "has_untyped_request": false,
+      "success_response_schema": {
+        "200": "DeleteProjectDataResponse"
+      },
+      "error_response_schemas": {
+        "400": "ApiError",
+        "401": "ApiError",
+        "403": "ApiError",
+        "412": "ApiError",
+        "500": "ApiError"
+      },
+      "success_statuses": [
+        "200"
+      ],
+      "error_statuses": [
+        "400",
+        "401",
+        "403",
+        "412",
+        "500"
+      ],
+      "has_untyped_success": false,
+      "untyped_success_statuses": [],
+      "errors_without_body": [],
+      "errors_not_api_error": [],
+      "source_crosscheck": {
+        "has_body_extractor": true,
         "has_query_extractor": false,
         "has_path_extractor": false,
         "has_header_extractor": false
