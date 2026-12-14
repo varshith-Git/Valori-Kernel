@@ -20,8 +20,10 @@ impl Quantizer for NoQuantizer {
     }
 
     fn reconstruct(&self, data: &[u8]) -> Vec<f32> {
-        data.chunks_exact(4)
-            .map(|chunk| f32::from_le_bytes(chunk.try_into().unwrap()))
+        data.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|chunk| f32::from_le_bytes(*chunk))
             .collect()
     }
 }
