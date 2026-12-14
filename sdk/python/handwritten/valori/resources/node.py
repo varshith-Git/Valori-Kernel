@@ -56,6 +56,7 @@ from valori_generated.api.snapshot import (
 )
 from valori_generated.api.storage import (
     archive_wal_segment as _archive_wal_segment,
+    delete_project_data as _delete_project_data,
     get_storage_manifest as _get_storage_manifest,
     list_archived_wal_segments as _list_archived_wal_segments,
     list_object_store_snapshots as _list_object_store_snapshots,
@@ -72,6 +73,7 @@ from valori_generated.api.tree import (
 from valori_generated.models.archive_wal_request import ArchiveWalRequest
 from valori_generated.models.community_detect_request import CommunityDetectRequest
 from valori_generated.models.community_search_request import CommunitySearchRequest
+from valori_generated.models.delete_project_data_request import DeleteProjectDataRequest
 from valori_generated.models.extract_entities_request import ExtractEntitiesRequest
 from valori_generated.models.ingest_document_request import IngestDocumentRequest
 from valori_generated.models.ingest_request import IngestRequest
@@ -425,6 +427,26 @@ class Storage(Resource):
     def list_wal_segments(self) -> Any:
         """``GET /v1/storage/wal``."""
         return self._t.call(_list_archived_wal_segments)
+
+    def delete_project_data(
+        self, project_id: str, provisioning_generation: int, deletion_execution_id: str
+    ) -> Any:
+        """``DELETE /v1/storage/project-data``.
+
+        Idempotently deletes every object this worker's object-store backend
+        can reach and fences late writes from a stale retry. Requires an
+        unrestricted key and a ``project_id`` matching this worker's own
+        ``VALORI_PROJECT_ID``.
+        """
+        return self._t.call(
+            _delete_project_data,
+            body=build(
+                DeleteProjectDataRequest,
+                project_id=project_id,
+                provisioning_generation=provisioning_generation,
+                deletion_execution_id=deletion_execution_id,
+            ),
+        )
 
 
 class Cluster(Resource):

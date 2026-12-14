@@ -28,6 +28,8 @@ from .create_node_request import CreateNodeRequest
 from .create_node_response import CreateNodeResponse
 from .crypto_status_response import CryptoStatusResponse
 from .delete_node_response import DeleteNodeResponse
+from .delete_project_data_request import DeleteProjectDataRequest
+from .delete_project_data_response import DeleteProjectDataResponse
 from .delete_record_request import DeleteRecordRequest
 from .delete_record_response import DeleteRecordResponse
 from .edge_data import EdgeData
@@ -126,6 +128,7 @@ from .package_health import PackageHealth
 from .package_health_status import PackageHealthStatus
 from .partial_search_failure import PartialSearchFailure
 from .pool_stats_schema import PoolStatsSchema
+from .project_data_deletion_error import ProjectDataDeletionError
 from .receipt import Receipt
 from .receipt_fragment import ReceiptFragment
 from .record_response import RecordResponse
@@ -221,6 +224,8 @@ __all__ = (
     "CreateNodeResponse",
     "CryptoStatusResponse",
     "DeleteNodeResponse",
+    "DeleteProjectDataRequest",
+    "DeleteProjectDataResponse",
     "DeleteRecordRequest",
     "DeleteRecordResponse",
     "EdgeData",
@@ -311,6 +316,7 @@ __all__ = (
     "PackageHealthStatus",
     "PartialSearchFailure",
     "PoolStatsSchema",
+    "ProjectDataDeletionError",
     "Receipt",
     "ReceiptFragment",
     "RecordResponse",

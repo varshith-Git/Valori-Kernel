@@ -357,6 +357,28 @@ export class Storage {
   listWalSegments(): Promise<V1Data<"listArchivedWalSegments">> {
     return this.t.call(() => this.t.api.v1.listArchivedWalSegments(this.t.params()));
   }
+  /**
+   * `DELETE /v1/storage/project-data` — idempotently deletes every object this
+   * worker's object-store backend can reach and fences late writes from a
+   * stale retry. Requires an unrestricted key and a `projectId` matching this
+   * worker's own `VALORI_PROJECT_ID`.
+   */
+  deleteProjectData(
+    projectId: string,
+    provisioningGeneration: number,
+    deletionExecutionId: string,
+  ): Promise<V1Data<"deleteProjectData">> {
+    return this.t.call(() =>
+      this.t.api.v1.deleteProjectData(
+        {
+          project_id: projectId,
+          provisioning_generation: provisioningGeneration,
+          deletion_execution_id: deletionExecutionId,
+        },
+        this.t.params(),
+      ),
+    );
+  }
 }
 
 export class Cluster {

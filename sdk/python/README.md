@@ -12,7 +12,7 @@ BLAKE3-chained and replayable.
 | | |
 |---|---|
 | API contract | **1.0** (`api/openapi/valori-v1.yaml`, OpenAPI 3.1.0) |
-| Operations covered | **76 / 76** — see [`api-coverage.yaml`](api-coverage.yaml) |
+| Operations covered | **77 / 77** — see [`api-coverage.yaml`](api-coverage.yaml) |
 | Python | 3.9 – 3.13 |
 | Transport | `httpx` |
 | API Reference | [app.valori.systems/api-reference](https://app.valori.systems/api-reference/overview) |

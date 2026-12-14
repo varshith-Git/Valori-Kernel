@@ -22,8 +22,8 @@ package: valori
 api_contract_version: "1.0"
 openapi_version: "3.1.0"
 contract: api/openapi/valori-v1.yaml
-total_operations: 76
-wrapped: 76
+total_operations: 77
+wrapped: 77
 generated_only: 0
 
 operations:
@@ -262,6 +262,9 @@ operations:
   list_archived_wal_segments:
     http: GET /v1/storage/wal
     wrapper: client.storage.list_wal_segments
+  delete_project_data:
+    http: DELETE /v1/storage/project-data
+    wrapper: client.storage.delete_project_data
   list_object_store_snapshots:
     http: GET /v1/storage/snapshots
     wrapper: client.storage.list_snapshots

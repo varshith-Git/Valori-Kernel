@@ -417,6 +417,22 @@ export interface DeleteNodeResponse {
   success: boolean;
 }
 
+export interface DeleteProjectDataRequest {
+  deletion_execution_id: string;
+  project_id: string;
+  /** @format int64 */
+  provisioning_generation: number;
+}
+
+export interface DeleteProjectDataResponse {
+  /** @min 0 */
+  deleted_key_count: number;
+  errors: ProjectDataDeletionError[];
+  /** @min 0 */
+  failed_key_count: number;
+  fully_cleaned: boolean;
+}
+
 export interface DeleteRecordRequest {
   collection?: string | null;
   /**
@@ -2010,6 +2026,11 @@ export interface PoolStatsSchema {
   slots_used: number;
 }
 
+export interface ProjectDataDeletionError {
+  error: string;
+  key: string;
+}
+
 /**
  * The unified proof of one completed Operation, as it crosses the wire.
  *
@@ -3440,6 +3461,29 @@ export class GeneratedApi<SecurityDataType extends unknown> {
         method: "DELETE",
         query: query,
         secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description Idempotent: deletes every snapshot/WAL/manifest object this worker's object-store backend can reach, then writes a durable, generation-ordered deletion marker that fences any late write from a stale retry of the same (or an earlier) provisioning generation. Requires an unrestricted key (`authorize_project_wide`) and that `project_id` matches this worker's configured `VALORI_PROJECT_ID`.
+     *
+     * @tags storage
+     * @name DeleteProjectData
+     * @summary Delete this worker's project-scoped object-store data
+     * @request DELETE:/v1/storage/project-data
+     * @secure
+     */
+    deleteProjectData: (
+      data: DeleteProjectDataRequest,
+      params: RequestParams = {},
+    ) =>
+      this.http.request<DeleteProjectDataResponse, ApiError>({
+        path: `/v1/storage/project-data`,
+        method: "DELETE",
+        body: data,
+        secure: true,
+        type: ContentType.Json,
         format: "json",
         ...params,
       }),
