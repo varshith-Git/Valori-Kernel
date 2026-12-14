@@ -10,6 +10,19 @@ import httpx
 
 from .errors import ValoriConfigError
 from .resources import (
+    AsyncCluster,
+    AsyncCollection,
+    AsyncCollections,
+    AsyncCommunity,
+    AsyncCrypto,
+    AsyncIndexConfig,
+    AsyncIngest,
+    AsyncMeta,
+    AsyncOperations,
+    AsyncProof,
+    AsyncSnapshots,
+    AsyncStorage,
+    AsyncTree,
     Cluster,
     Collection,
     Collections,
@@ -28,7 +41,7 @@ from .retry import RetryPolicy
 from .transport import Transport
 from .version import API_CONTRACT_VERSION, __version__
 
-__all__ = ["ValoriClient"]
+__all__ = ["ValoriClient", "AsyncValoriClient"]
 
 #: Environment variables the client falls back to (§6). One name per concept,
 #: deliberately — an earlier local draft of this feature added VALORI_APP_URL
@@ -88,23 +101,14 @@ class ValoriClient:
         if api_key is None:
             api_key = os.environ.get(API_KEY_ENV)
 
-        # Precedence, highest first — identical in the TypeScript SDK:
+        # Precedence, highest first — identical in the TypeScript SDK and in
+        # AsyncValoriClient (see _resolve_endpoint):
         #   1. the endpoint argument
         #   2. VALORI_ENDPOINT
         #   3. Cloud SaaS default, but ONLY when an api_key was actually given —
         #      an api_key with no endpoint is unambiguously "use the Cloud",
         #      but no endpoint and no key at all is just unconfigured.
-        endpoint = endpoint or os.environ.get(ENDPOINT_ENV)
-
-        if not endpoint:
-            if api_key:
-                endpoint = DEFAULT_CLOUD_URL
-            else:
-                raise ValoriConfigError(
-                    "no endpoint given — pass endpoint=... or set "
-                    f"{ENDPOINT_ENV} (e.g. 'http://localhost:3000' for a self-hosted "
-                    f"node), or pass api_key=... to use Cloud SaaS at '{DEFAULT_CLOUD_URL}'"
-                )
+        endpoint = _resolve_endpoint(endpoint, api_key)
 
         self._transport = Transport(
             endpoint,
@@ -197,3 +201,147 @@ class ValoriClient:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def _resolve_endpoint(endpoint: Optional[str], api_key: Optional[str]) -> str:
+    """Shared endpoint-resolution precedence for both clients (see
+    :class:`ValoriClient`'s docstring for the three-step order)."""
+    endpoint = endpoint or os.environ.get(ENDPOINT_ENV)
+    if not endpoint:
+        if api_key:
+            return DEFAULT_CLOUD_URL
+        raise ValoriConfigError(
+            "no endpoint given — pass endpoint=... or set "
+            f"{ENDPOINT_ENV} (e.g. 'http://localhost:3000' for a self-hosted "
+            f"node), or pass api_key=... to use Cloud SaaS at '{DEFAULT_CLOUD_URL}'"
+        )
+    return endpoint
+
+
+class AsyncValoriClient:
+    """Async counterpart to :class:`ValoriClient`.
+
+    Every resource exposes the identical set of operations as the sync
+    client — just ``async def`` and awaited — over the same generated
+    client's async transport (``httpx.AsyncClient`` under the hood).
+
+    ::
+
+        import asyncio
+        from valori import AsyncValoriClient
+
+        async def main():
+            async with AsyncValoriClient(endpoint="http://localhost:3000") as client:
+                docs = await client.collections.create("docs", dimension=384, metric="squared_l2")
+                await docs.records.insert([0.1] * 384, request_id="ins-1")
+                await docs.search([0.1] * 384, k=5)
+
+        asyncio.run(main())
+
+    See :class:`ValoriClient` for endpoint/api_key resolution order, retry
+    semantics and credential-hygiene guarantees — identical here.
+    """
+
+    #: The Valori REST API contract this SDK targets (§14).
+    api_contract_version = API_CONTRACT_VERSION
+
+    def __init__(
+        self,
+        endpoint: Optional[str] = None,
+        *,
+        api_key: Optional[str] = None,
+        timeout: float = 30.0,
+        retry: Optional[RetryPolicy] = None,
+        verify_ssl: Union[bool, str] = True,
+        follow_redirects: bool = False,
+        headers: Optional[dict] = None,
+        transport: Optional[httpx.BaseTransport] = None,
+        async_transport: Optional[httpx.AsyncBaseTransport] = None,
+        _sleep=None,
+    ) -> None:
+        if api_key is None:
+            api_key = os.environ.get(API_KEY_ENV)
+        endpoint = _resolve_endpoint(endpoint, api_key)
+
+        self._transport = Transport(
+            endpoint,
+            api_key=api_key,
+            timeout=timeout,
+            verify_ssl=verify_ssl,
+            follow_redirects=follow_redirects,
+            headers=headers,
+            retry=retry,
+            httpx_transport=transport,
+            async_httpx_transport=async_transport,
+            sleep=_sleep,
+        )
+
+        self.collections = AsyncCollections(self._transport)
+        self.operations = AsyncOperations(self._transport)
+        self.index = AsyncIndexConfig(self._transport)
+        self.meta = AsyncMeta(self._transport)
+        self.ingest = AsyncIngest(self._transport)
+        self.tree = AsyncTree(self._transport)
+        self.community = AsyncCommunity(self._transport)
+        self.proof = AsyncProof(self._transport)
+        self.snapshots = AsyncSnapshots(self._transport)
+        self.storage = AsyncStorage(self._transport)
+        self.cluster = AsyncCluster(self._transport)
+        self.crypto = AsyncCrypto(self._transport)
+
+    # ── identity ─────────────────────────────────────────────────────────────
+
+    @property
+    def endpoint(self) -> str:
+        return self._transport.base_url
+
+    @property
+    def sdk_version(self) -> str:
+        return __version__
+
+    @property
+    def retry_policy(self) -> RetryPolicy:
+        return self._transport.retry_policy
+
+    def __repr__(self) -> str:
+        # §6: the API key is deliberately absent. Redacted, not omitted-and-
+        # forgotten — the field is shown so its absence is visibly intentional.
+        key = "***" if self._transport.authenticated else None
+        return (
+            f"AsyncValoriClient(endpoint={self.endpoint!r}, api_key={key!r}, "
+            f"api_contract={self.api_contract_version!r}, sdk={__version__!r})"
+        )
+
+    __str__ = __repr__
+
+    # ── shortcuts ────────────────────────────────────────────────────────────
+
+    def collection(self, name: str) -> AsyncCollection:
+        """Unchecked handle to a collection. Same as ``client.collections[name]``."""
+        return self.collections[name]
+
+    async def health(self) -> Any:
+        """``GET /health``. Shortcut for ``client.meta.health()``."""
+        return await self.meta.health()
+
+    async def version(self) -> Any:
+        """``GET /v1/version``. Shortcut for ``client.meta.version()``."""
+        return await self.meta.version()
+
+    # ── low-level escape hatch ───────────────────────────────────────────────
+
+    @property
+    def raw(self):
+        """The generated client, for operations the ergonomic layer has not wrapped."""
+        return self._transport.raw()
+
+    # ── lifecycle ────────────────────────────────────────────────────────────
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+    async def __aenter__(self) -> "AsyncValoriClient":
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self.aclose()

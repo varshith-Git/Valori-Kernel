@@ -34,7 +34,7 @@ from .._wire import (
 from ..transport import unset_if_none
 from ._base import CollectionScoped
 
-__all__ = ["Records"]
+__all__ = ["Records", "AsyncRecords"]
 
 
 class Records(CollectionScoped):
@@ -137,6 +137,94 @@ class Records(CollectionScoped):
         encoded = encode_metadata_object(metadata)
         body = UpdateRecordMetadataBody.from_dict(encoded if encoded is not None else {})
         return self._t.call(
+            _update_record_metadata,
+            id=record_id,
+            body=body,
+            collection=unset_if_none(self._collection),
+        )
+
+
+class AsyncRecords(CollectionScoped):
+    """Async counterpart to :class:`Records`. Same methods, all ``async def``."""
+
+    async def insert(
+        self,
+        values: Sequence[float],
+        *,
+        metadata: Optional[Mapping[str, Any]] = None,
+        text: Optional[str] = None,
+        tag: Optional[int] = None,
+        request_id: Optional[str] = None,
+    ) -> Any:
+        """Insert one record. ``POST /v1/records``."""
+        body = build(
+            InsertRecordRequest,
+            values=list(values),
+            collection=self._collection,
+            metadata=encode_metadata_bytes(metadata),
+            text=text,
+            tag=tag,
+            request_id=request_id,
+        )
+        return await self._t.acall(_insert_record, body=body, request_id=request_id)
+
+    async def insert_batch(
+        self,
+        batch: Sequence[Sequence[float]],
+        *,
+        metadata: Optional[Sequence[Optional[Mapping[str, Any]]]] = None,
+        texts: Optional[Sequence[str]] = None,
+        request_ids: Optional[Sequence[str]] = None,
+    ) -> Any:
+        """Insert many records in one call. ``POST /v1/vectors/batch-insert``."""
+        body = build(
+            BatchInsertRequest,
+            batch=[list(v) for v in batch],
+            collection=self._collection,
+            metadata=encode_metadata_string_list(metadata),
+            texts=list(texts) if texts is not None else None,
+            request_ids=list(request_ids) if request_ids is not None else None,
+        )
+        return await self._t.acall(_insert_records_batch, body=body)
+
+    async def insert_encrypted(
+        self,
+        payload: str,
+        *,
+        key_id: Optional[str] = None,
+        tag: Optional[int] = None,
+    ) -> Any:
+        """Insert an already-encrypted payload. ``POST /v1/records/encrypted``."""
+        body = build(
+            InsertEncryptedRequest,
+            payload=payload,
+            collection=self._collection,
+            key_id=key_id,
+            tag=tag,
+        )
+        return await self._t.acall(_insert_encrypted_record, body=body)
+
+    async def get(self, record_id: int) -> Any:
+        """Fetch one record by id. ``GET /v1/records/{id}``."""
+        return await self._t.acall(
+            _get_record, id=record_id, collection=unset_if_none(self._collection)
+        )
+
+    async def delete(self, record_id: int) -> Any:
+        """Hard-delete a record. ``POST /v1/delete``."""
+        body = build(DeleteRecordRequest, id=record_id, collection=self._collection)
+        return await self._t.acall(_delete_record, body=body)
+
+    async def soft_delete(self, record_id: int) -> Any:
+        """Tombstone a record without reclaiming its slot. ``POST /v1/soft-delete``."""
+        body = build(DeleteRecordRequest, id=record_id, collection=self._collection)
+        return await self._t.acall(_soft_delete_record, body=body)
+
+    async def update_metadata(self, record_id: int, metadata: Mapping[str, Any]) -> Any:
+        """Replace a record's metadata sidecar. ``PATCH /v1/records/{id}/metadata``."""
+        encoded = encode_metadata_object(metadata)
+        body = UpdateRecordMetadataBody.from_dict(encoded if encoded is not None else {})
+        return await self._t.acall(
             _update_record_metadata,
             id=record_id,
             body=body,

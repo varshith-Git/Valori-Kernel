@@ -231,6 +231,19 @@ against the committed file, so a hand-edit under `generated/` fails the build.
 
 ---
 
+## Examples
+
+Runnable scripts in [`examples/`](examples/), each a self-contained tour
+against a real node (`cargo build -p valori-node --release && VALORI_DIM=8
+./target/release/valori-node &` first, then `npx tsx examples/<file>.ts`):
+
+| File | Covers |
+|---|---|
+| [`quickstart.ts`](examples/quickstart.ts) | Collections, records, search, graph, GraphRAG, proof |
+| [`memory.ts`](examples/memory.ts) | Memory upsert, recency-aware search, consolidate, contradict |
+| [`error-handling.ts`](examples/error-handling.ts) | 400/404/409, connection failure, request timeout — each a real exception from a real response |
+| [`cloud-connection.ts`](examples/cloud-connection.ts) | Local vs. Cloud SaaS vs. explicit dedicated-Cloud endpoint, and `VALORI_ENDPOINT`/`VALORI_API_KEY` resolution |
+
 ## Development
 
 ```bash

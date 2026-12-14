@@ -56,6 +56,48 @@ for hit in docs.search([0.1] * 384, k=5).hits:
 
 Endpoint resolution, in order: the `endpoint` argument, then `VALORI_ENDPOINT`, then — only when an `api_key` was given and neither of those named an endpoint — Cloud SaaS. `api_key` falls back to `VALORI_API_KEY`. The key is automatically redacted from `repr()` and logs.
 
+## Async
+
+`AsyncValoriClient` mirrors `ValoriClient` exactly — the identical resource
+tree (`client.collections`, `collection.records`, `collection.graph`, …), the
+identical method names, every one `async def` and awaited, over the same
+generated client's async transport (`httpx.AsyncClient` under the hood, with
+the same retry/idempotency semantics). Use it with `async with` so cleanup
+always runs:
+
+```python
+import asyncio
+from valori import AsyncValoriClient
+
+async def main():
+    async with AsyncValoriClient(endpoint="http://localhost:3000") as client:
+        docs = await client.collections.create("docs", dimension=384, metric="squared_l2")
+        await docs.records.insert([0.1] * 384, request_id="ins-1")
+        for hit in (await docs.search([0.1] * 384, k=5)).results:
+            print(hit.id, hit.score)
+
+asyncio.run(main())
+```
+
+Running several independent operations concurrently is the actual point of
+the async client:
+
+```python
+await asyncio.gather(
+    docs.records.insert(v1, request_id="ins-1"),
+    docs.records.insert(v2, request_id="ins-2"),
+)
+```
+
+One deliberate, Python-forced difference: `AsyncCollections` has no
+`__contains__` (a dunder can't be a coroutine), so `"docs" in client.collections`
+(sync) becomes `await client.collections.contains("docs")` (async).
+
+See [`examples/async_quickstart.py`](examples/async_quickstart.py) for a
+complete tour, and `tests/test_async_client.py` for the parity test that pins
+sync and async method sets together — a method added to one without the other
+fails that test.
+
 ## Shape of the API
 
 ```
@@ -182,6 +224,19 @@ collection.index.build("hnsw")
 collection.index.wait()                    # same ergonomics for index builds
 ```
 
+## Examples
+
+Runnable scripts in [`examples/`](examples/), each a self-contained tour
+against a real node (`cargo build -p valori-node --release && VALORI_DIM=8
+./target/release/valori-node &` first):
+
+| File | Covers |
+|---|---|
+| [`quickstart.py`](examples/quickstart.py) | Collections, records, search, metadata filtering, graph, memory, GraphRAG, snapshot save |
+| [`async_quickstart.py`](examples/async_quickstart.py) | The same tour over `AsyncValoriClient`, including concurrent inserts via `asyncio.gather` |
+| [`error_handling.py`](examples/error_handling.py) | 400/404/409, connection failure, request timeout — each a real exception from a real response |
+| [`cloud_connection.py`](examples/cloud_connection.py) | Local vs. Cloud SaaS vs. explicit dedicated-Cloud endpoint, and `VALORI_ENDPOINT`/`VALORI_API_KEY` resolution |
+
 ## Development
 
 ```bash
@@ -190,7 +245,7 @@ pytest sdk/python/tests                       # unit + wrapper + error + retry t
 VALORI_TEST_ENDPOINT=http://localhost:3000 \
   pytest sdk/python/tests -m integration      # against a real node
 ./sdk/python/scripts/generate.sh              # regenerate generated/
-python3 scripts/sdk-coverage-check.py         # prove 76/76 coverage
+python3 scripts/sdk-coverage-check.py         # prove 77/77 coverage
 ```
 
 ## Licence

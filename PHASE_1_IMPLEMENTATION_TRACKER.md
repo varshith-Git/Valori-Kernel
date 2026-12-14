@@ -1,8 +1,9 @@
 # Valori Phase 1 — Safe Single-VM Infrastructure — Implementation Tracker
 
 **Scope of this document:** Work Package 1 (Acknowledged-write durability, including its closeout
-follow-ups below) and Work Package 2 (Collection and Project Authorization) — the two work packages
-given concrete requirements and acceptance criteria so far. Later work packages (observability, cost,
+follow-ups below), Work Package 2 (Collection and Project Authorization), Work Package 3 (API Contract
+Convergence) and Work Package 4 (SDK Completion and Developer Experience) — the work packages given
+concrete requirements and acceptance criteria so far. Later work packages (observability, cost,
 single-VM deployment topology, etc.) are referenced in the brief's framing but not detailed with
 requirements/acceptance criteria, so they are not tracked here yet.
 
@@ -584,3 +585,102 @@ python3 scripts/audit-public-api-operations.py                               →
 Not run: `cargo deny check` (no dependency changes), `wasm32-unknown-unknown` build (nothing in
 `valori-kernel` touched), `cargo miri test` (nothing in the fxp/proof path touched) — none apply to this
 work package's diff.
+
+---
+
+## Work Package 4 — SDK Completion and Developer Experience
+
+Full detail: `WP4_IMPLEMENTATION_REPORT.md` (standalone report) and `WP4_SDK_COVERAGE_MATRIX.md`
+(the §1 deliverable). Summary here per this tracker's established format.
+
+**Which Python SDK.** This repo carries two independent Python packages: `python/valoricore`
+(embedded/FFI, published, documented in `AGENTS.md`'s own quick reference) and `sdk/python`
+(`valori-client`, the OpenAPI-generated-client architecture `api-coverage.yaml`/`sdk-coverage-check.py`
+already track, not yet published). The brief's own vocabulary ("generated clients and handwritten
+wrappers") maps onto the second, and asked to use "the validated OpenAPI specification from WP3 as the
+source of truth" — `valoricore` is never checked against that contract at all. Asked the user to confirm
+rather than guess, given the choice determines almost everything else in this work package; the answer
+was `sdk/python` (`valori-client`). `python/valoricore` was not touched.
+
+**Baseline (before any change):** `scripts/sdk-coverage-check.py` already reported 77/77 wrapped for
+both SDKs (from WP3's own follow-up round). The real gap was elsewhere: `sdk/python`'s `ValoriClient`
+was **sync-only** — no async client existed at all, despite `Transport` (the one place both SDKs touch
+HTTP) already carrying a fully-built, unused async path (`Transport.acall`, `AsyncRetryTransport`,
+lazy async-httpx-client setup) from earlier work. TypeScript has no sync/async split to begin with
+(always Promise-based), so WP4's §5 Python requirement was the one real functional gap, not a docs gap.
+
+**What was built:**
+1. **`AsyncValoriClient`** (`sdk/python/handwritten/valori/client.py`) — mirrors `ValoriClient` exactly:
+   identical resource tree, identical method names, every one `async def` over `Transport.acall`. A
+   shared `_resolve_endpoint()` helper replaces duplicated endpoint-precedence logic in both clients.
+2. **An `Async*` counterpart for every one of the 13 resource classes** (`AsyncCollections`,
+   `AsyncCollection`, `AsyncRecords`, `AsyncGraph`, `AsyncMemory`, `AsyncCollectionIndex`,
+   `AsyncIndexConfig`, `AsyncOperations`/`AsyncOperation`, `AsyncMeta`, `AsyncIngest`, `AsyncTree`,
+   `AsyncCommunity`, `AsyncProof`, `AsyncSnapshots`, `AsyncStorage`, `AsyncCluster`, `AsyncCrypto`) — same
+   file as its sync counterpart, same method names, `async def` + `await self._t.acall(...)`.
+   `memory.py`'s body-builder helpers (`_upsert_body`/`_search_body`) were extracted to module-level pure
+   functions so sync and async share them rather than duplicating the (non-trivial) field-mapping logic.
+3. **Fixed a real pre-existing gap in `Transport.__init__`**: the `sleep` override parameter reached
+   the sync `RetryTransport` but was never threaded into `AsyncRetryTransport`, so an async retry delay
+   was unconditionally real `asyncio.sleep` regardless of any test override — found while wiring the
+   first real caller of the async retry path. One-line fix, mirrors the existing sync wiring exactly.
+4. **One Python-forced asymmetry, documented not hidden**: `__contains__` cannot be a coroutine function,
+   so `AsyncCollections` exposes `contains()` instead of supporting `in` directly. Named explicitly in the
+   parity test's exclusion list, not silently different.
+
+**Tests added**: `sdk/python/tests/test_async_client.py` — structural parity (every sync resource class's
+public method set matches its async counterpart's, both directions, with the one named exception above);
+every async method is actually `async def` and no sync method accidentally became one; 6 smoke tests over
+`httpx.MockTransport` (health, collection create/insert/search, graph, memory, context-manager cleanup,
+error mapping); one real-node integration test (`test_async_client_against_a_real_node`, same
+`VALORI_TEST_ENDPOINT` skip convention as `test_integration.py`) proving create/insert/dedup-retry/
+search/graph/memory round-trip correctly end to end, not just against a mock.
+
+**Examples added** (§8 — neither SDK had more than one example file before this; `sdk/python` had none):
+`sdk/python/examples/{quickstart,async_quickstart,error_handling,cloud_connection}.py`,
+`sdk/typescript/examples/{memory,error-handling,cloud-connection}.ts` (alongside the pre-existing
+`quickstart.ts`). Every one of these was actually run against a real `valori-node` instance started
+locally during this work package (not just read for plausibility) — running them surfaced and fixed three
+real mistakes before they shipped: `snapshots.save()` needs either an explicit `path` or a configured
+`VALORI_SNAPSHOT_PATH` on the node (absolute paths are rejected when none is configured — fixed by passing
+a relative path); duplicate `collections.create()` with identical parameters is idempotent (200,
+`created: false`), not a 409 — a 409 only happens on a genuine dimension/metric mismatch (fixed the
+example's own test setup, not the SDK); and TypeScript's `Collections.create()` validates `metric`
+client-side before any request is sent (`ValoriConfigError`, not a server `BadRequestError`) — fixed the
+error-handling example to trigger a true server-side 400 a different way (empty name) instead.
+
+**Packaging verified (§10):** both packages built locally (`python -m build` → wheel + sdist;
+`npm run build` → ESM + CJS + `.d.ts` via tsup) and installed into clean, throwaway environments —
+Python via `pip install` of the built wheel in a fresh venv, TypeScript via `npm pack` + `npm install` of
+the tarball in a fresh `npm init` project. Both `import valori` / `require("@valori/client-sdk")` and a
+real `client.health()` round-trip against a live node succeeded from the clean install for every
+import form (Python sync + async, TypeScript ESM `import` + CJS `require`). No version bump — this work
+is purely additive (new async capability, new examples), both packages stay at `0.1.1`.
+
+**Deliberately not built — named, not silently dropped**: SDK wrappers for API-key management
+(`POST`/`GET /v1/keys`, `DELETE /v1/keys/{id}`) — these are real, working routes but classified `ADMIN`
+with `public_sdk_export: false` in the route manifest, deliberately outside the public OpenAPI contract
+(alongside cluster membership management and crypto-shred — 7 `ADMIN` routes total). The generated
+client has no knowledge of them at all (never utoipa-annotated), so even `client.raw` can't reach them.
+Building a wrapper would mean either unilaterally promoting an admin endpoint to public-contract status
+(a real API/security-policy decision outside WP4's scope) or bypassing the generated-client architecture
+to speak raw HTTP to an unregistered path (exactly the "client-side simulation of unsupported
+functionality" §3 prohibits). See `WP4_SDK_COVERAGE_MATRIX.md` for the full rationale.
+
+**Verification run:**
+```
+cd sdk/python && python -m pytest -q                                          → 344 passed, 22 skipped
+VALORI_TEST_ENDPOINT=http://127.0.0.1:3000 \
+  python -m pytest sdk/python/tests -q                                        → 363 passed, 3 skipped
+cd sdk/typescript && npx vitest run                                           → 212 passed, 21 skipped
+VALORI_TEST_ENDPOINT=http://127.0.0.1:3000 \
+  npx vitest run tests/integration.test.ts                                    → 18 passed, 3 skipped
+cd sdk/typescript && npx tsc --noEmit                                         → clean
+python3 scripts/sdk-coverage-check.py                                        → 77/77 both SDKs
+./scripts/sdk-repro-check.sh                                                  → both SDKs byte-reproducible
+python -m build (sdk/python) + npm run build (sdk/typescript)                → both build clean
+Clean-venv / clean-npm-project install + import + live health() round-trip   → verified, both SDKs
+```
+Every one of `quickstart.py`, `async_quickstart.py`, `error_handling.py`, `cloud_connection.py`,
+`memory.ts`, `error-handling.ts`, `cloud-connection.ts`, and the pre-existing `quickstart.ts` was run
+against a real locally-started `valori-node` during this work package.

@@ -17,7 +17,7 @@ from typing import Any, Callable, List, Optional
 import httpx
 import pytest
 
-from valori import ValoriClient
+from valori import AsyncValoriClient, ValoriClient
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 CONTRACT_PATH = REPO_ROOT / "api" / "openapi" / "valori-v1.yaml"
@@ -69,6 +69,38 @@ def make_client(
         "http://node.test",
         api_key=api_key,
         transport=httpx.MockTransport(wrapped),
+        _sleep=sleep,
+        **kwargs,
+    )
+    client._recorder = rec  # type: ignore[attr-defined]
+    return client
+
+
+def make_async_client(
+    handler: Callable[[httpx.Request], httpx.Response],
+    *,
+    api_key: Optional[str] = "test-key",
+    recorder: Optional[Recorder] = None,
+    _sleep_probe: Optional[List[float]] = None,
+    **kwargs: Any,
+) -> AsyncValoriClient:
+    """Async counterpart to :func:`make_client` — same MockTransport pattern,
+    injected as ``async_transport`` instead of ``transport``."""
+    rec = recorder if recorder is not None else Recorder()
+
+    def wrapped(request: httpx.Request) -> httpx.Response:
+        request.read()
+        rec.requests.append(request)
+        return handler(request)
+
+    async def sleep(seconds: float) -> None:
+        if _sleep_probe is not None:
+            _sleep_probe.append(seconds)
+
+    client = AsyncValoriClient(
+        "http://node.test",
+        api_key=api_key,
+        async_transport=httpx.MockTransport(wrapped),
         _sleep=sleep,
         **kwargs,
     )

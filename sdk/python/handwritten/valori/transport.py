@@ -88,7 +88,9 @@ class Transport:
             if async_httpx_transport is not None
             else httpx.AsyncHTTPTransport()
         )
-        async_transport = AsyncRetryTransport(async_inner, self.retry_policy)
+        async_transport = AsyncRetryTransport(
+            async_inner, self.retry_policy, **({"sleep": sleep} if sleep else {})
+        )
 
         common = dict(
             base_url=self._base_url,

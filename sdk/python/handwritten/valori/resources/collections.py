@@ -33,12 +33,12 @@ from .._models import build
 from .._wire import encode_metadata_filter
 from ..errors import CollectionAlreadyExistsError, CollectionNotFoundError, ConflictError
 from ._base import Resource
-from .graph import Graph
-from .index import CollectionIndex
-from .memory import Memory
-from .records import Records
+from .graph import AsyncGraph, Graph
+from .index import AsyncCollectionIndex, CollectionIndex
+from .memory import AsyncMemory, Memory
+from .records import AsyncRecords, Records
 
-__all__ = ["Collections", "Collection"]
+__all__ = ["Collections", "Collection", "AsyncCollections", "AsyncCollection"]
 
 
 class Collection:
@@ -229,3 +229,183 @@ class Collections(Resource):
             metadata_filter=encode_metadata_filter(metadata_filter),
         )
         return self._t.call(_search_multi, body=body)
+
+
+class AsyncCollection:
+    """Async counterpart to :class:`Collection`."""
+
+    def __init__(self, transport, name: str) -> None:
+        self._t = transport
+        self._name = name
+        self.records = AsyncRecords(transport, name)
+        self.index = AsyncCollectionIndex(transport, name)
+        self.graph = AsyncGraph(transport, name)
+        self.memory = AsyncMemory(transport, name)
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    def __repr__(self) -> str:  # pragma: no cover - formatting only
+        return f"AsyncCollection(name={self._name!r})"
+
+    # ── search ───────────────────────────────────────────────────────────────
+
+    async def search(
+        self,
+        query: Sequence[float],
+        k: int,
+        *,
+        query_text: Optional[str] = None,
+        rerank: Optional[bool] = None,
+        decay_half_life_secs: Optional[int] = None,
+        metadata_filter: Optional[Mapping[str, Any]] = None,
+        graph_rerank: Optional[Mapping[str, Any]] = None,
+        as_of: Optional[str] = None,
+        as_of_log_index: Optional[int] = None,
+    ) -> Any:
+        """K-nearest-neighbour search. ``POST /v1/search``."""
+        body = build(
+            SearchRequest,
+            query=list(query),
+            k=k,
+            collection=self._name,
+            query_text=query_text,
+            rerank=rerank,
+            decay_half_life_secs=decay_half_life_secs,
+            metadata_filter=encode_metadata_filter(metadata_filter),
+            graph_rerank=graph_rerank,
+            as_of=as_of,
+            as_of_log_index=as_of_log_index,
+        )
+        return await self._t.acall(_search, body=body)
+
+    async def graphrag(
+        self,
+        query_vector: Sequence[float],
+        *,
+        k: Optional[int] = None,
+        depth: Optional[int] = None,
+        retrieval_k: Optional[int] = None,
+        final_k: Optional[int] = None,
+        graph_weight: Optional[float] = None,
+        max_nodes: Optional[int] = None,
+        max_edges: Optional[int] = None,
+        max_graph_candidates: Optional[int] = None,
+    ) -> Any:
+        """Vector hits plus the connected subgraph. ``POST /v1/graphrag``."""
+        body = build(
+            GraphRagRequest,
+            query_vector=list(query_vector),
+            collection=self._name,
+            k=k,
+            depth=depth,
+            retrieval_k=retrieval_k,
+            final_k=final_k,
+            graph_weight=graph_weight,
+            max_nodes=max_nodes,
+            max_edges=max_edges,
+            max_graph_candidates=max_graph_candidates,
+        )
+        return await self._t.acall(_graphrag, body=body)
+
+
+class AsyncCollections(Resource):
+    """Async counterpart to :class:`Collections`."""
+
+    async def create(
+        self,
+        name: str,
+        *,
+        dimension: int,
+        metric: str,
+        index: Optional[str] = None,
+    ) -> AsyncCollection:
+        """Create a collection and return a handle to it. ``POST /v1/namespaces``."""
+        body = build(
+            CreateCollectionRequest,
+            name=name,
+            dimension=dimension,
+            metric=metric,
+            index=index,
+        )
+        try:
+            await self._t.acall(_create_collection, body=body)
+        except ConflictError as exc:
+            raise CollectionAlreadyExistsError(
+                exc.message,
+                status_code=exc.status_code,
+                code=exc.code,
+                request_id=exc.request_id,
+                body=exc.body,
+                headers=exc.headers,
+            ) from exc
+        return AsyncCollection(self._t, name)
+
+    async def list(self) -> Any:
+        """List collections. ``GET /v1/namespaces``."""
+        return await self._t.acall(_list_collections)
+
+    async def names(self) -> list:
+        """Just the collection names, as a list of strings."""
+        listed = await self.list()
+        entries = getattr(listed, "collections", None)
+        if entries is None and isinstance(listed, list):
+            entries = listed
+        out = []
+        for entry in entries or []:
+            name = getattr(entry, "name", None)
+            if name is None and isinstance(entry, Mapping):
+                name = entry.get("name")
+            if name is None and isinstance(entry, str):
+                name = entry
+            if name is not None:
+                out.append(name)
+        return out
+
+    async def get(self, name: str) -> AsyncCollection:
+        """Return a handle, verifying the collection exists.
+
+        Costs one ``GET /v1/namespaces`` because the contract has no
+        single-collection read. Use ``client.collections[name]`` to skip the
+        check when you already know the collection is there.
+        """
+        if name not in await self.names():
+            raise CollectionNotFoundError(
+                f"collection {name!r} does not exist on {self._t.base_url}",
+                status_code=404,
+                code="collection_not_found",
+            )
+        return AsyncCollection(self._t, name)
+
+    def __getitem__(self, name: str) -> AsyncCollection:
+        """Unchecked handle — no round trip."""
+        return AsyncCollection(self._t, name)
+
+    async def contains(self, name: str) -> bool:
+        """Async counterpart to ``in`` (``__contains__`` cannot be a coroutine)."""
+        return name in await self.names()
+
+    async def delete(self, name: str) -> Any:
+        """Drop a collection. ``DELETE /v1/namespaces/{name}``."""
+        return await self._t.acall(_delete_collection, name=name)
+
+    async def search_multi(
+        self,
+        query: Sequence[float],
+        k: int,
+        collections: Sequence[str],
+        *,
+        decay_half_life_secs: Optional[int] = None,
+        metadata_filter: Optional[Mapping[str, Any]] = None,
+    ) -> Any:
+        """Fan a query across several collections. ``POST /v1/search/multi``."""
+        body = build(
+            MultiSearchRequest,
+            query=list(query),
+            k=k,
+            collections=list(collections),
+            decay_half_life_secs=decay_half_life_secs,
+            metadata_filter=encode_metadata_filter(metadata_filter),
+        )
+        return await self._t.acall(_search_multi, body=body)

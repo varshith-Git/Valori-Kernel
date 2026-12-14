@@ -15,7 +15,7 @@ Layering (Phase API-4A §4)::
     httpx
 """
 
-from .client import ValoriClient
+from .client import AsyncValoriClient, ValoriClient
 from .errors import (
     AuthenticationError,
     AuthorizationError,
@@ -44,7 +44,7 @@ from .errors import (
     ValoriError,
     ValoriTimeoutError,
 )
-from .resources import Collection, Operation
+from .resources import AsyncCollection, AsyncOperation, Collection, Operation
 from .retry import RetryPolicy
 from .version import (
     API_CONTRACT_VERSION,
@@ -56,8 +56,11 @@ from .version import (
 
 __all__ = [
     "ValoriClient",
+    "AsyncValoriClient",
     "Collection",
+    "AsyncCollection",
     "Operation",
+    "AsyncOperation",
     "RetryPolicy",
     "__version__",
     "API_CONTRACT_VERSION",
