@@ -485,3 +485,102 @@ duplicated.
 **Verification re-run after these fixes**: `cargo fmt --all -- --check` clean; `cargo clippy -p
 valori-node --all-targets -- -D warnings` clean; `cargo test -p valori-node` (full) — 73 test binaries,
 0 failed.
+
+---
+
+## Work Package 3 — API Contract Convergence
+
+Full detail, findings, and verification: `WP3_IMPLEMENTATION_REPORT.md`. Summary here per this tracker's
+established format.
+
+**Baseline (mechanical, before any WP3 change):** `scripts/verify-api-route-contract.py` and
+`scripts/audit-public-api-operations.py` both already reported 77/77 with zero discrepancies — WP1/WP2's
+own contract work (plus the follow-up CI-fix round that added `delete_project_data`'s missing
+`#[utoipa::path]`) had already brought route/schema/operation-ID parity to 100%. `tests/route_parity.rs`
+confirmed all 77 `/v1` paths exist on both routers with identical methods, modulo 5 explicit, reasoned
+`STANDALONE_ONLY`/`CLUSTER_ONLY` entries. WP3's real work was therefore *behavioral* parity — where a
+route exists on both sides but a request field is accepted by one router's struct and silently dropped
+by the other's — which no mechanical route-existence check can catch.
+
+**Two real, confirmed "silently ignored field" bugs found and fixed** (WP3 §3's explicit mandate:
+"Prevent silently ignored fields that affect security or correctness"):
+
+1. **`as_of`/`as_of_log_index` (point-in-time search) silently dropped on cluster's `/search`.**
+   Standalone's canonical `SearchRequest` (`api.rs`) supports historical reads via `search_as_of`;
+   cluster's own, separately-defined `SearchRequest` (`cluster_server.rs`) had no such fields at all, so
+   serde dropped them and the query silently ran against **current** state — a caller doing a
+   point-in-time compliance/audit read against a cluster node would get back the wrong answer with no
+   error. Implementing cluster-side event-log replay was judged disproportionate for WP3 (the brief's own
+   "no unnecessary architectural refactoring"); instead, cluster's `SearchRequest` now parses both fields
+   and `search()` rejects the request with 400 if either is present, naming the standalone-only
+   capability explicitly. New test: `tests/cluster_as_of_rejection.rs` (3 tests).
+2. **`request_ids` (per-item batch-insert idempotency) silently dropped on cluster's `/v1/vectors/batch_insert`.**
+   Standalone's `BatchInsertRequest` (`api.rs`) has carried `request_ids: Option<Vec<Option<String>>>`
+   since Phase 3.12; cluster's own local `BatchInsertRequest` struct never had it, so every batch item
+   was written unconditionally — including on an exact retry of an earlier request, defeating the one
+   purpose idempotency keys exist for. This was a pure wiring gap, not an architectural one: cluster
+   already issues one Raft `ClientRequest` per batch item and already supports per-event `request_id`
+   dedup for single-record insert (`AGENTS.md` invariant 6) — the loop simply hardcoded `request_id: None`
+   instead of reading it from the request. Fixed by adding the field (reusing `api::RequestId::parse_hex`,
+   the same hex/UUID-dash-tolerant parser the wire type already defines) and threading it through. The
+   state machine's existing dedup-hit response (`allocated_record_id: Some(prior_id)`, `rejected: None`)
+   required no further handling. New test: `tests/cluster_batch_insert_idempotency.rs` (2 tests).
+
+**One stale-documentation fix:** `AGENTS.md`'s `VALORI_SHARD_COUNT` row said "`/v1/proof/event-log` +
+`/v1/timeline` still read shard 0's log only." Re-verified against current code: both now aggregate
+every shard (`event_log_proof` returns a `shards` map; `cluster_timeline` merges and ordering-checks every
+shard's entries) — this was fixed in an earlier phase and the doc note was simply never updated. Corrected,
+not re-opened as a gap.
+
+**Confirmed architecturally-justified asymmetries — documented here, not "fixed" into artificial parity**
+(WP3 §2's explicit instruction):
+- `consistency` (`linearizable`/`local`) exists on cluster's `SearchRequest`/`GraphRagRequest` but not
+  standalone's — standalone has no replica to be stale relative to, so there is nothing for the field to
+  mean there; sending it to standalone is a harmless no-op (unknown field, ignored), not a correctness
+  risk, so no "silently ignored" fix is needed the way `as_of`/`request_ids` needed one.
+- `?explain=true` (execution-plan introspection) is wired only for `POST /v1/memory/search` on the
+  **standalone** path, where it runs through the planner's `ExecutionGraph`; cluster's `memory_search`
+  (and both routers' plain `/v1/search`/`/v1/graphrag`, which never use the planner on either side) has no
+  equivalent, since there is no execution graph to describe for cluster's inline Raft-backed
+  implementation. Sending `?explain=true` to cluster is a harmless no-op (unknown query param, ignored).
+  Building a cluster-side explain block describing a structurally different, non-planner code path would
+  be exactly the "placeholder functionality merely to achieve parity" WP3 explicitly says not to do.
+
+**Confirmed legitimate, already-documented deployment-mode limitations** (no action needed — exactly the
+pattern WP3 §1/§2 asks for): cluster's ANN index management (`/v1/namespaces/{name}/index`) returns a
+clearly-worded 501 ("cluster nodes use exact brute-force search for linearizable consistency") for every
+operation beyond brute force; `POST /v1/snapshot/restore` and `POST /v1/snapshot/upload` are 501/absent on
+cluster with an explicit procedural note (restore via the Raft snapshot mechanism instead). Both were
+already correctly represented in the OpenAPI contract (501 response documented, operation present) before
+WP3 — no change needed.
+
+**Named, not fixed — out of WP3's bounded scope, recorded as technical debt:**
+- `docs/endpoints.md` (hand-written, ~1270 lines) has drifted significantly from the real, generated,
+  mechanically-verified `api/openapi/valori-v1.yaml` — several documented request/response shapes
+  (e.g. `/v1/search`'s example payload) no longer match the actual wire format at all. Rewriting it
+  endpoint-by-endpoint against the real contract is a substantial effort on its own, not a WP3-sized fix;
+  flagged here rather than silently left looking current. Recommend either regenerating it from the
+  contract or retiring it in favor of pointing readers at the OpenAPI file / Redoc output directly.
+- A full line-by-line audit of every remaining domain's standalone/cluster struct pair (ingest, community
+  detection, tree-RAG, assertions, index lifecycle beyond the 501 check above) for the same class of
+  "field exists on one struct, not the other" bug was not performed — the two found above were located by
+  manually diffing the domains most likely to carry independent per-router request structs (search,
+  memory, graph, batch-insert), not by an exhaustive mechanical diff across all 77 operations. No tool
+  exists yet that would catch this class of bug automatically (route_parity checks path+method only); a
+  real follow-up would be writing one, described in `WP3_IMPLEMENTATION_REPORT.md`'s "Deferred" section.
+
+**Verification run:**
+```
+cargo fmt --all -- --check                                                   → clean
+cargo clippy -p valori-node --all-targets -- -D warnings                     → clean, 0 warnings
+cargo test -p valori-node --test cluster_as_of_rejection                     → 3 passed, 0 failed
+cargo test -p valori-node --test cluster_batch_insert_idempotency            → 2 passed, 0 failed
+cargo test -p valori-node --test route_parity --test api_contract            → 2 + 25 passed, 0 failed
+cargo test -p valori-node (full)                                             → 75 test binaries, 0 failed
+cargo test -p valori-kernel (full)                                           → 16 + 0 doc, 0 failed
+python3 scripts/verify-api-route-contract.py                                 → 77/77, 0 discrepancies
+python3 scripts/audit-public-api-operations.py                               → 77/77 complete, 0 defects
+```
+Not run: `cargo deny check` (no dependency changes), `wasm32-unknown-unknown` build (nothing in
+`valori-kernel` touched), `cargo miri test` (nothing in the fxp/proof path touched) — none apply to this
+work package's diff.

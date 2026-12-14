@@ -1563,6 +1563,17 @@ struct SearchRequest {
     /// G1.4.1 — optional graph-aware reranking. See `api::GraphRerankRequest`.
     #[serde(default)]
     graph_rerank: Option<crate::api::GraphRerankRequest>,
+    /// Point-in-time search is a standalone-only capability (see `search_as_of`
+    /// in `server.rs`) — cluster mode has no equivalent event-log replay path.
+    /// Parsed (not silently dropped by serde) purely so `search()` can reject
+    /// it explicitly with WP3 §3's standard: never silently ignore a field
+    /// that would otherwise change correctness. A client that genuinely needs
+    /// as-of semantics would get back *current*, not historical, results with
+    /// no indication anything was skipped, if this were absent instead.
+    #[serde(default)]
+    as_of: Option<String>,
+    #[serde(default)]
+    as_of_log_index: Option<u64>,
 }
 
 fn default_rerank() -> bool {
@@ -1710,6 +1721,19 @@ async fn search(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<SearchRequest>,
 ) -> Response {
+    // WP3 §3: as_of/as_of_log_index (point-in-time search) has no cluster
+    // equivalent — reject explicitly rather than silently searching current
+    // state and letting the caller believe they got a historical answer.
+    if req.as_of.is_some() || req.as_of_log_index.is_some() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({
+                "error": "point-in-time search (as_of / as_of_log_index) is not supported in \
+                          cluster mode — query a standalone node for historical reads"
+            })),
+        )
+            .into_response();
+    }
     // k=0 is meaningless; an unbounded k gets multiplied by POOL_FACTOR (20x)
     // on the rerank path before sizing a results buffer, so an unchecked huge
     // k is a client-triggerable unbounded allocation, matching the same bound
@@ -2655,6 +2679,17 @@ struct BatchInsertRequest {
     /// byte-identical to pre-S7 behavior.
     #[serde(default)]
     collection: Option<String>,
+    /// Per-item idempotency keys (same wire shape as the standalone path's
+    /// `api::BatchInsertRequest.request_ids` — 32-hex-char strings, UUID
+    /// dashes optional). WP3 §3: previously absent from this struct, so
+    /// serde silently dropped it and every item wrote unconditionally, even
+    /// on an exact retry of an earlier request — the dedup this field exists
+    /// to provide never ran on the cluster path. Each present entry is
+    /// forwarded as that item's own `ClientRequest.request_id`, so it goes
+    /// through the same per-event Raft dedup check as single-record insert
+    /// (`AGENTS.md` invariant 6), one write per batch item either way.
+    #[serde(default)]
+    request_ids: Option<Vec<Option<String>>>,
 }
 
 async fn batch_insert(
@@ -2713,6 +2748,13 @@ async fn batch_insert(
                     .and_then(|s| s.as_ref())
                     .map(|t| t.as_bytes().to_vec())
             });
+        let request_id = req
+            .request_ids
+            .as_ref()
+            .and_then(|r| r.get(ids.len()))
+            .and_then(|s| s.as_deref())
+            .and_then(crate::api::RequestId::parse_hex)
+            .map(|r| r.0);
 
         match shard_raft
             .client_write(ClientRequest {
@@ -2721,7 +2763,7 @@ async fn batch_insert(
                     metadata: meta_bytes,
                     tag: 0,
                 },
-                request_id: None,
+                request_id,
                 schema_version: CURRENT_SCHEMA_VERSION,
                 namespace_id: ns_id,
             })
