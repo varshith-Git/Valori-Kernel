@@ -69,6 +69,15 @@ jobs:
         with:
           node-version: "20"
 
+      # Step 7c ("TypeScript wire types compile") runs `tsc` against `ui/`'s
+      # own `typescript` devDependency. Without this, `ui/node_modules`
+      # doesn't exist and the gate's `npx tsc` silently resolves the
+      # unrelated, long-deprecated `tsc` package from the npm registry
+      # instead — a false negative, not a real contract failure.
+      - name: Install ui/ dependencies
+        working-directory: ui
+        run: npm ci
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -76,9 +85,12 @@ jobs:
       - name: Install Python tooling
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyyaml pytest httpx requests
+          python -m pip install pyyaml httpx requests
           # The gate's step 8 exercises the embedded SDK's remote client.
-          python -m pip install -e python/ || python -m pip install ./python || true
+          # `dev` pulls in pytest-asyncio (python/pyproject.toml sets
+          # `asyncio_mode = "auto"`, required by the async contract tests)
+          # alongside pytest itself.
+          python -m pip install -e "python/[dev]" || python -m pip install "./python[dev]" || true
 
       # One entry point. Every check, every discovered number, one verdict.
       - name: Run the contract gate

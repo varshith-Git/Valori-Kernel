@@ -145,7 +145,7 @@ fi
 
 run_step "7c/9" "TypeScript wire types compile" \
   "ui/api-types does not typecheck against the generated contract — the contract is missing schemas the client references." \
-  bash -c 'cd ui && npx tsc --noEmit'
+  bash -c 'cd ui && ./node_modules/.bin/tsc --noEmit'
 
 run_step "8/9" "Python remote API compatibility" \
   "Python remote client contract tests fail." \
