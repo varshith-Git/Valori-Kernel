@@ -82,12 +82,26 @@ jobs:
 
   test:
     name: Tests (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    # 3.9 pinned to ubuntu-22.04: ubuntu-latest moved to 26.04, whose
+    # actions/python-versions manifest has no 3.9 build (3.9 is upstream
+    # EOL) — 22.04 still does. sdk/python's pyproject.toml requires-python
+    # is ">=3.9", so this keeps 3.9 covered rather than dropping it.
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        include:
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.10"
+            os: ubuntu-latest
+          - python-version: "3.11"
+            os: ubuntu-latest
+          - python-version: "3.12"
+            os: ubuntu-latest
+          - python-version: "3.13"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
