@@ -590,7 +590,13 @@ impl KernelCapability for EngineKernelCapability {
             .iter()
             .map(|(record_id, score)| {
                 let memory_id = format!("rec:{record_id}");
-                let metadata = eng.metadata.get(&memory_id);
+                // WP7 fix for docs/api/known-server-issues.md #1: resolve the
+                // record's own committed metadata, overlaid by its sidecar
+                // entry — not the sidecar alone, which `eng.metadata.get()`
+                // used to be — so both the response shown here and the
+                // filter below agree with what GET /v1/records/{id} reports.
+                let metadata = crate::server::resolve_record_metadata_for_filter(&eng, *record_id)
+                    .map(serde_json::Value::Object);
                 let (decay_factor, age_secs) = match decay_half_life_secs {
                     Some(hl) if hl > 0.0 => {
                         let created = eng.created_at.get(record_id).copied().unwrap_or(now_secs);
@@ -1534,7 +1540,10 @@ impl KernelCapability for RaftKernelCapability {
             .unwrap_or(0);
 
         // Pass 1: search + decay inside a sync closure (no async allowed there).
-        let raw: Vec<(u32, f32, Option<u64>)> = shard
+        // Also resolves each hit's own committed metadata here (`s.get_record`
+        // needs `s: &KernelState`, only available inside this closure) — see
+        // the WP7 fix note on Pass 2 below for why.
+        let raw: Vec<(u32, f32, Option<u64>, Option<serde_json::Value>)> = shard
             .state_machine
             .with_state_and_timestamps(move |s, ts| {
                 let mut buf = vec![SearchResult::default(); over_k];
@@ -1548,22 +1557,41 @@ impl KernelCapability for RaftKernelCapability {
                             let created = ts.get(&rid).copied().unwrap_or(0);
                             now_secs.saturating_sub(created)
                         });
-                        (rid, dist, age_secs)
+                        let committed = s
+                            .get_record(valori_kernel::types::id::RecordId(rid))
+                            .and_then(|rec| rec.metadata.as_ref())
+                            .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok());
+                        (rid, dist, age_secs, committed)
                     })
                     .collect::<Vec<_>>()
             })
             .await;
 
-        // Pass 2: fetch metadata async (KernelState.meta is accessed via get_meta_json).
         let mf_map: Option<serde_json::Map<String, serde_json::Value>> = metadata_filter
             .as_ref()
             .and_then(|v| v.as_object())
             .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
 
         let mut candidates: Vec<crate::api::MemorySearchHit> = Vec::with_capacity(raw.len());
-        for (rid, dist, age_secs) in raw {
+        for (rid, dist, age_secs, committed) in raw {
             let memory_id = format!("rec:{rid}");
-            let meta = shard.state_machine.get_meta_json(&memory_id).await;
+            // WP7 fix for docs/api/known-server-issues.md #1: overlay the
+            // sidecar (`get_meta_json`) onto the record's own committed
+            // metadata resolved above — not the sidecar alone, which this
+            // used to read exclusively, both here and in the filter below.
+            let sidecar = shard.state_machine.get_meta_json(&memory_id).await;
+            let meta = match (committed, sidecar) {
+                (
+                    Some(serde_json::Value::Object(mut base)),
+                    Some(serde_json::Value::Object(over)),
+                ) => {
+                    base.extend(over);
+                    Some(serde_json::Value::Object(base))
+                }
+                (Some(base), None) => Some(base),
+                (_, Some(over)) => Some(over),
+                (None, None) => None,
+            };
             if let Some(ref mf) = mf_map {
                 let meta_val = meta.as_ref().cloned().unwrap_or(serde_json::Value::Null);
                 if !valori_search::matches_metadata_filter(&meta_val, mf) {

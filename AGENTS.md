@@ -329,6 +329,21 @@ still supported.
 | `VALORI_EMBED_MODEL` | provider default | Embed model name (e.g. `nomic-embed-text`, `text-embedding-3-small`) |
 | `VALORI_EMBED_URL` | provider default | Base URL (Ollama: `http://localhost:11434`; OpenAI: `https://api.openai.com`) |
 | `VALORI_EMBED_API_KEY` | — | API key for OpenAI / custom providers |
+| `VALORI_WAL_PATH` | — | Legacy single-file WAL path, used when `VALORI_EVENT_LOG_PATH` is not set |
+| `VALORI_EVENT_LOG_ROTATION_BYTES` | no rotation | Rotate the event log to a new segment after this many bytes |
+| `VALORI_SNAPSHOT_EVERY_EVENTS` / `VALORI_SNAPSHOT_EVERY_BYTES` | — | Take an automatic snapshot after this many events / bytes written, independent of `VALORI_SNAPSHOT_INTERVAL`'s time-based trigger |
+| `VALORI_SNAPSHOT_KEEP` | unbounded | How many local snapshot files to retain; older ones are pruned |
+| `VALORI_ZSTD_LEVEL` | — | zstd compression level for snapshot encoding, if compression is enabled |
+| `VALORI_GENESIS_REPLAY` | false (`1`/`true` to enable) | Forces a full replay from the genesis event rather than trusting a snapshot — diagnostic/recovery use |
+| `VALORI_KEYS_PATH` | — | Persistent path for the API-key store (`KeyStore`); omit = in-memory only, keys lost on restart |
+| `VALORI_SHRED_LOG_PATH` | — | Path for the crypto-shred audit log (`AesGcmVault`) |
+| `VALORI_CORS_ORIGIN` | — | Allowed CORS origin for browser-based clients; omit = CORS disabled |
+| `VALORI_HNSW_M` / `VALORI_HNSW_EF_CONSTRUCTION` / `VALORI_HNSW_EF_SEARCH` | index defaults | HNSW index tuning parameters, used when `VALORI_INDEX=hnsw` (or `auto` selects HNSW) |
+| `VALORI_BQ_POOL_FACTOR` / `VALORI_BQ_MIN_CANDIDATES` | index defaults | Binary-quantization index tuning parameters, used when `VALORI_INDEX=bq` (or `auto` selects BQ) |
+| `VALORI_QUANT` | none | Vector quantization for storage: `scalar`, `product`, or omitted for none |
+| `VALORI_FORMAT` | q16.16 | Fixed-point arithmetic format identity check — the build only implements `q16.16`; any other recognized or unrecognized value panics at startup rather than silently running with a different, hash-incompatible format |
+| `VALORI_FOLLOWER_OF` | — | URL of a leader node — sets this node to `NodeMode::Follower` (a lightweight non-Raft read-replica mode, distinct from cluster/Raft mode) |
+| `VALORI_STORAGE_ROOT` / `VALORI_PROJECT_ID` / `VALORI_PROJECT_NAME` | — | Desktop/embedded-app project identity and storage root; not used by the shared-hosting worker, which manages these per-project itself |
 
 **Cluster additions**
 

@@ -27,6 +27,67 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - See `PHASE_1_IMPLEMENTATION_TRACKER.md` for full scope, rationale, and deferred follow-ups (group
   commit with deferred ack, snapshot-to-WAL-chain-head binding).
 
+### Collection and project authorization (Phase 1 WP2)
+
+- **Added**: `ApiKeyRecord.collections` (multi-collection scoping) is now enforced everywhere a key
+  is checked — collections, vector ops, graph, memory, GraphRAG, and the object-store/snapshot export
+  surface — on both the standalone and cluster routers.
+- **Fixed**: a collection-scoped key could previously mint a new, more-privileged key (including an
+  unrestricted one); creation now checks the caller's own authorization via
+  `AuthContext::authorize_delegation`.
+- **Fixed**: the cluster entrypoint hardcoded `KeyStore::new(None)`, so a cluster-node API key was
+  lost on that node's own next restart regardless of `VALORI_KEYS_PATH`.
+- See `docs/AUTHORIZATION.md` for the full matrix and named limitations (name-based, not stable-ID,
+  scoping; no cross-node key replication).
+
+### API contract convergence (Phase 1 WP3)
+
+- **Fixed**: the cluster path silently dropped `as_of`/`as_of_log_index` and per-item `request_id` on
+  `SearchRequest`/`BatchInsertRequest` — both now reach parity with standalone.
+- **Added**: `scripts/verify-api-route-contract.py`'s three-way check (Rust routes, utoipa operations,
+  committed OpenAPI YAML) and `route_parity`/`api_contract` tests are the mechanical gate going
+  forward.
+
+### SDK completion and developer experience (Phase 1 WP4)
+
+- **Added**: `AsyncValoriClient` and a full `Async*` mirror of every resource class in `sdk/python` —
+  Python's SDK was sync-only despite `Transport` already having a complete, unused async path.
+- **Fixed**: `Transport`'s test-injectable `sleep` override never reached the async retry path
+  (`AsyncRetryTransport`), so an async retry delay ignored it unconditionally.
+- **Added**: runnable examples for both SDKs (`quickstart`, `async_quickstart`, `error_handling`,
+  `cloud_connection`, `memory`, `error-handling`, `cloud-connection`).
+
+### Storage, backup and recovery lifecycle (Phase 1 WP5)
+
+- **Added**: `GET /v1/storage/wal/download` on both routers — WAL segments could be archived and
+  listed but never retrieved.
+- **Fixed**: `list_wal_segments()` leaked a directory-marker entry into its results on at least the
+  `file://` backend.
+- **Added**: real project suspend/resume for shared-hosting — suspend now checkpoints a verified
+  snapshot and evicts the in-memory engine; resume reopens via snapshot+replay. Previously the
+  `active` flag did not free any resource.
+- **Fixed**: `docs/DR.md`'s snapshot-retention section described a hand-rolled, count-based deletion
+  script that bypassed the real object-store manifest safety entirely; replaced with the actual
+  `POST /v1/storage/snapshots/upload`/`VALORI_OBJECT_STORE_KEEP` mechanism.
+
+### Production verification and release readiness (Phase 1 WP7)
+
+- **Fixed**: `metadata_filter` on `/v1/search`, `/v1/search/multi`, and `/v1/memory/search*` only ever
+  matched the metadata *sidecar* (`rec:{id}` entries), never a record's own committed metadata — the
+  documented, primary way to attach metadata at insert time. A filter that exactly matched stored
+  metadata returned zero results. Already tracked in `docs/api/known-server-issues.md` #1; now fixed
+  across `server.rs`, `cluster_server.rs`, and `capabilities.rs` by resolving each hit's metadata as
+  its committed metadata overlaid by any sidecar entry.
+- **Fixed**: four cluster-only admin endpoints (`crypto/status`, `index/rebuild`, `shard/routing`)
+  had no authorization check at all, where their standalone twins require project-wide scope — a
+  collection-scoped key could reach them on the cluster path only. Closed with the same
+  `authorize_project_wide()` guard standalone already uses.
+- **Fixed**: `terraform/aws/main.tf`'s IAM module block used an argument
+  (`attach_policies_as_iam_policy_arns`) that does not exist in the pinned module version, so
+  `terraform validate`/`plan` failed outright; corrected to `role_policy_arns`.
+- See `WP7_IMPLEMENTATION_REPORT.md` and `PHASE_1_FINAL_REPORT.md` for the full verification matrix,
+  named limitations, and the GO/NO-GO recommendation.
+
 ### CI
 
 - Fixed the `@valori/studio` build in clean CI checkouts by tracking the

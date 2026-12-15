@@ -173,7 +173,14 @@ module "valori_irsa" {
 
   role_name = "${var.cluster_name}-valori"
 
-  attach_policies_as_iam_policy_arns = [aws_iam_policy.valori_s3.arn]
+  # WP7: the pinned module version (~> 5.0, resolved to 5.60.0) has no
+  # `attach_policies_as_iam_policy_arns` argument — that name belonged to an
+  # older release. The current module's equivalent is `role_policy_arns`, a
+  # map(string), not a list — this was a `terraform validate` failure before
+  # this fix (never caught: no prior work package ran `terraform validate`).
+  role_policy_arns = {
+    valori_s3 = aws_iam_policy.valori_s3.arn
+  }
 
   oidc_providers = {
     main = {

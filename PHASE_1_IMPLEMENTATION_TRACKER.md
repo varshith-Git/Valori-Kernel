@@ -2,11 +2,12 @@
 
 **Scope of this document:** Work Package 1 (Acknowledged-write durability, including its closeout
 follow-ups below), Work Package 2 (Collection and Project Authorization), Work Package 3 (API Contract
-Convergence), Work Package 4 (SDK Completion and Developer Experience) and Work Package 5 (Storage,
-Backup and Recovery Lifecycle) — the work packages given concrete requirements and acceptance criteria
-so far. Later work packages (observability, cost, single-VM deployment topology, etc.) are referenced in
-the brief's framing but not detailed with requirements/acceptance criteria, so they are not tracked here
-yet.
+Convergence), Work Package 4 (SDK Completion and Developer Experience), Work Package 5 (Storage, Backup
+and Recovery Lifecycle), and Work Package 7 (Production Verification and Release Readiness) — the work
+packages given concrete requirements and acceptance criteria so far. **Work Package 6 (Multi-tenancy and
+deployment) was never executed as its own package** — see WP7's section below for what its own audit
+found in that gap. Later work packages beyond these are referenced in the brief's framing but not
+detailed with requirements/acceptance criteria, so they are not tracked here yet.
 
 **Baseline:** `VALORI_CURRENT_STATE.md` (Phase 1 audit) + `VALORI_STRATEGIC_DISCOVERY_PHASE_2.md`
 (Phase 2 investigation), both already on disk, read-only inputs, not modified by this work.
@@ -762,3 +763,98 @@ cargo clippy -p valori-node -p valori-storage --all-targets -- -D warnings      
 cd sdk/python && python -m pytest -q                                            → 346 passed, 22 skipped
 cd sdk/typescript && npx vitest run tests/resources.test.ts                     → 75 passed
 ```
+
+---
+
+## Work Package 7 — Production Verification and Release Readiness
+
+Full detail: `WP7_IMPLEMENTATION_REPORT.md` (standalone report, organized by the brief's own 15 sections)
+and `PHASE_1_FINAL_REPORT.md` (executive summary, GO/NO-GO). Summary here per this tracker's established
+format.
+
+**Scope note**: WP6 ("Multi-tenancy and deployment") never ran as its own package — no report, no tracker
+section, no commit. WP7's own audit (its §1) found this and treated the gap itself as a finding, then
+retroactively audited the capability WP6 would have covered (shared-hosting + cluster mode) as part of
+WP7 §6, surfacing two real, previously-undocumented limitations named below.
+
+**Five real defects found and fixed, not just verified** — three already-known-and-deferred by earlier
+phases, two newly found by this pass's own end-to-end test and CI audit:
+1. **Cross-collection authorization bypass, cluster path**: `crypto/status`, `index/rebuild`,
+   `shard/routing` had no authorization check at all (standalone requires `authorize_project_wide()` on
+   all three) — a collection-scoped key could enumerate every other collection's name via `shard/routing`.
+   This was WP2's own named follow-up ("cluster admin endpoints not reached"). Fixed; new regression test
+   `crates/valori-node/tests/cluster_credential_privilege_verification.rs`.
+2. **`metadata_filter` matched only an internal sidecar, never a record's own committed metadata** —
+   `docs/api/known-server-issues.md` #1, already found and deliberately deferred by Phase API-4D pending a
+   product decision. Decision made here (committed metadata primary, sidecar overlay); fixed in
+   `server.rs`, `cluster_server.rs`, and both `capabilities.rs::memory_search` implementations. Verified
+   against a real running node: an exact-match filter went from zero hits to the correct hit.
+3. **`cargo-deny.yml` had been failing on its scheduled CI run for ~3 weeks** (confirmed via `gh run
+   list`) — 21 new RustSec advisories accumulated against the pinned dependency tree, none pre-existing,
+   none introduced by any work this phase did. `cargo update` (semver-compatible) resolved 13; the
+   remaining 8 were individually verified unreachable in this codebase's actual usage (zip's `extract()`
+   path never called; AES-crypto feature never enabled; curve25519-dalek's AVX-512 backend never compiled
+   on this stable-only toolchain; chrono unmaintained with no safe upgrade, transitive via openraft) and
+   given dated, reasoned `deny.toml` entries matching the file's existing style. `cargo deny check` now
+   passes clean.
+4. **`terraform/aws/main.tf` failed `terraform validate` outright** — a module argument
+   (`attach_policies_as_iam_policy_arns`) that doesn't exist in the pinned `iam-role-for-service-accounts-eks`
+   module version (resolved to 5.60.0); corrected to `role_policy_arns`.
+5. **A regression from this pass's own `cargo update`**: rustls ≥0.23.48 deprecated
+   `rustls::crypto::ring::default_provider()`, which `valori-consensus`'s `mtls.rs` test calls, and
+   `-D warnings` turned the deprecation into a build failure. Fixed with a scoped `#[allow(deprecated)]` at
+   the one call site (a test-process crypto-provider install; no need to switch crypto backends).
+
+**Found, not fixed — named as real, accepted P1/P2 limitations with a workaround:**
+- Shared-hosting has no fine-grained API keys (`v1/keys` explicitly blocked by `dispatch()`) and no
+  object-store/offsite-backup path (`open_project()` hardcodes `object_store: None`) — confirmed by
+  reading the code. Workaround: standalone/cluster deployment for customers needing either.
+- Collection drop+recreate reattaches the old key's access to the replacement collection (WP2's own named,
+  tested limitation — name-based, not stable-ID, scoping), re-confirmed real.
+- 20 concurrent search workers showed a ~65x p50 latency blowup vs. single-threaded in this debug build —
+  flagged as needing a release-build re-measurement, not diagnosed further.
+- Shared-hosting requires auth on every path including `/health`, where the public contract otherwise
+  treats health as intentionally open — a minor, not independently reachable, contract/deployment-mode
+  inconsistency, found while building the TypeScript leg of the end-to-end test.
+
+**Built, not previously existing**: `e2e/customer_journey/test_customer_journey.py` (Python SDK) and
+`test_customer_journey_ts.mjs` (TypeScript SDK) — real, end-to-end, against the actual compiled binary, no
+mocked responses. Covers provisioning, collections, vectors, metadata-filtered search, graph, GraphRAG,
+memory, proofs, suspend, resume, post-resume integrity, deletion, and cleanup. "Create an organization"
+(brief's step 1) has no equivalent in this repo (no control plane — see `AGENTS.md`); shared-hosting
+project provisioning substitutes.
+
+**Determinism, DR, and security verification**: synthesized from real, current evidence rather than
+reinvented — the existing kernel/miri/multi-arch CI evidence, the existing process-crash and
+truncation-fuzz test suites, and the existing authorization regression suites, all re-confirmed passing
+(or, for miri/multi-arch, confirmed green on the latest `main` CI run — neither runnable locally in this
+environment: no nightly/miri toolchain installed).
+
+**Performance baseline**: a new, lightweight real-HTTP benchmark (not checked into the repo) against a
+locally running, **debug-build** standalone node, dims 384/768/1024/1536, bounded corpus sizes. Headline
+numbers and the debug-build caveat are in `WP7_IMPLEMENTATION_REPORT.md` §7 and `PHASE_1_FINAL_REPORT.md`.
+
+**Documentation fixed**: `CHANGELOG.md`'s `[Unreleased]` section was missing entries for WP2 through WP5
+entirely (only WP1 had one) — added all four plus WP7's own; `AGENTS.md`'s standalone env-var table was
+missing 17 real, code-confirmed env vars — added.
+
+**Verification run (this work package's own, on top of what it re-confirmed from earlier phases):**
+```
+cargo fmt --all -- --check                                                        → clean
+cargo clippy --workspace --all-targets -- -D warnings                            → clean (after the rustls fix)
+cargo build -p valori-kernel --target wasm32-unknown-unknown                     → clean
+cargo test -p valori-node (full, ~80 binaries), twice                           → 0 failed both times
+cargo test -p valori-kernel -p valori-storage -p valori-engine
+  -p valori-consensus -p valori-metadata -p valori-ingest                        → 0 failed
+cargo test -p valori-consensus --test mtls                                       → 3 passed
+cargo deny check                                                                   → FAIL → fixed → PASS
+terraform validate (aws, azure)                                                   → aws FAIL → fixed → PASS; azure PASS
+docker compose config -q (all 4 compose files)                                   → all valid
+cd ui && npx tsc --noEmit -p . && npm run build                                   → clean
+e2e/customer_journey/test_customer_journey.py                                     → 17/17 steps passed
+e2e/customer_journey/test_customer_journey_ts.mjs                                 → 6/6 steps passed
+```
+
+**GO/NO-GO**: GO for standalone and cluster deployment modes. NO-GO specifically for shared-hosting as a
+production multi-tenant offering until the two named gaps (scoped keys, offsite backup) are addressed by
+product decision — full reasoning in `PHASE_1_FINAL_REPORT.md`.

@@ -79,6 +79,43 @@ ignore = [
     # TODO: remove both once reqsign ships with quick-xml >=0.41.
     "RUSTSEC-2026-0194",  # quick-xml: quadratic attribute duplicate check
     "RUSTSEC-2026-0195",  # quick-xml: unbounded heap in NsReader namespace resolver
+
+    # WP7 (2026-12-15) — `cargo deny check` had been failing on main's scheduled
+    # run since at least 2026-11-26 (confirmed via `gh run list`). `cargo update`
+    # (semver-compatible only, no Cargo.toml edits) resolved the large majority
+    # of what was flagging; these 8 remained, each verified unreachable in this
+    # codebase's actual usage below, not blanket-suppressed.
+
+    # zip 2.6.1, via valori-ingest's docx reader/extractor. All six are about
+    # ZipArchive::extract()/ZipStreamReader::extract() (filesystem extraction:
+    # path traversal, symlink escape, SUID/SGID preservation, a
+    # large-declared-size abort) or AES-encrypted-entry authentication. Grepped
+    # the one two call sites (`crates/valori-ingest/src/{readers,extractors}/docx.rs`):
+    # both only ever call `ZipArchive::new()` + `.by_name()` to read a single
+    # entry's bytes into memory — `extract()` is never called, and the crate is
+    # compiled with only the `deflate` feature (no `aes-crypto`), so the AES path
+    # can't even be reached. No safe upgrade changes this: zip 9.x fixes the same
+    # methods we don't call.
+    "RUSTSEC-2026-0367",  # zip: SUID/SGID preserved through extract() — not called
+    "RUSTSEC-2026-0368",  # zip: extract() symlink targets outside destination — not called
+    "RUSTSEC-2026-0369",  # zip: extract()/ZipStreamReader::extract() permissions via symlink — not called
+    "RUSTSEC-2026-0429",  # zip: extract() aborts process on oversized symlink entry — not called
+    "RUSTSEC-2026-0545",  # zip: AES entry auth not checked — aes-crypto feature not enabled
+    "RUSTSEC-2026-0548",  # zip: ZipStreamReader local-header/central-directory name mismatch — streaming reader not used
+
+    # curve25519-dalek: vulnerable scalar multiplication only exists in the
+    # AVX-512 backend, and only when compiled with an explicit nightly cfg
+    # (`--cfg curve25519_dalek_backend="avx512"` or the nightly-only
+    # `unstable_avx512`/`simd_backend` feature) — see the advisory's own
+    # version table. This workspace builds on stable only (`ci.yml`), and
+    # nothing in this repo sets that cfg or feature, so the AVX-512 backend is
+    # never compiled in.
+    "RUSTSEC-2026-0620",  # curve25519-dalek: AVX-512 backend bug — never compiled (stable-only, no cfg/feature set)
+
+    # chrono: author-declared unmaintained, no safe upgrade available (same
+    # situation as the other unmaintained entries above). Transitive via
+    # openraft's own dependency on it; openraft has not moved off it.
+    "RUSTSEC-2026-0543",  # chrono unmaintained — transitive via openraft, no safe upgrade
 ]
 
 [bans]
@@ -137,8 +174,8 @@ skip = [
   # r-efi: two minor versions coexist via opendal's win32 deps
   { name = "r-efi", version = "=5.3.0" },
   # rand / rand_chacha / rand_core: ring pins 0.6/0.8; newer blake3/getrandom need 0.9+
-  { name = "rand", version = "=0.8.7" },
-  { name = "rand", version = "=0.10.2" },
+  { name = "rand", version = "=0.8.8" },
+  { name = "rand", version = "=0.10.5" },
   { name = "rand_chacha", version = "=0.3.1" },
   { name = "rand_core", version = "=0.6.4" },
   { name = "rand_core", version = "=0.10.1" },

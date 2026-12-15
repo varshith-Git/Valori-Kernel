@@ -220,6 +220,39 @@ fn idx_spec_key(namespace_id: u16) -> String {
     format!("__valori_idx_spec:{namespace_id}")
 }
 
+/// WP7 fix for `docs/api/known-server-issues.md` #1 ("metadata_filter
+/// matches only the metadata sidecar") — cluster-path twin of
+/// `server.rs::resolve_record_metadata_for_filter`. A hit's metadata for
+/// filtering is the record's own committed metadata (written by
+/// `POST /v1/records`), overlaid by its `rec:{id}` sidecar entry
+/// (`KernelState.meta`, replicated via `SetMeta`) if one exists — the
+/// sidecar wins on key conflict. `None` means neither source has metadata,
+/// which does not match any non-empty predicate.
+fn resolve_record_metadata_for_filter_cluster(
+    s: &valori_kernel::state::kernel::KernelState,
+    id: u32,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let committed = s
+        .get_record(RecordId(id))
+        .and_then(|r| r.metadata.as_ref())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+        .and_then(|v| v.as_object().cloned());
+    let sidecar = s
+        .meta
+        .get(&format!("rec:{id}"))
+        .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
+        .and_then(|v| v.as_object().cloned());
+    match (committed, sidecar) {
+        (Some(mut base), Some(over)) => {
+            base.extend(over);
+            Some(base)
+        }
+        (Some(base), None) => Some(base),
+        (None, Some(over)) => Some(over),
+        (None, None) => None,
+    }
+}
+
 /// Deterministic namespace → shard mapping (Phase S3). No placement table is
 /// needed because Phase S1 keeps every shard symmetric — every configured
 /// cluster member is a voter in every shard — so a pure function of the
@@ -1886,15 +1919,14 @@ async fn search(
                 .with_state(|s| {
                     raw.into_iter()
                         .filter(|h| {
-                            let key = format!("rec:{}", h.id);
-                            match s
-                                .meta
-                                .get(&key)
-                                .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-                            {
-                                Some(meta) => valori_search::matches_metadata_filter(&meta, f),
-                                None => false,
-                            }
+                            resolve_record_metadata_for_filter_cluster(s, h.id).is_some_and(
+                                |meta| {
+                                    valori_search::matches_metadata_filter(
+                                        &serde_json::Value::Object(meta),
+                                        f,
+                                    )
+                                },
+                            )
                         })
                         .collect()
                 })
@@ -1956,15 +1988,14 @@ async fn search(
                     decayed
                         .into_iter()
                         .filter(|h| {
-                            let key = format!("rec:{}", h.id);
-                            match s
-                                .meta
-                                .get(&key)
-                                .and_then(|v| serde_json::from_str::<serde_json::Value>(v).ok())
-                            {
-                                Some(meta) => valori_search::matches_metadata_filter(&meta, f),
-                                None => false,
-                            }
+                            resolve_record_metadata_for_filter_cluster(s, h.id).is_some_and(
+                                |meta| {
+                                    valori_search::matches_metadata_filter(
+                                        &serde_json::Value::Object(meta),
+                                        f,
+                                    )
+                                },
+                            )
                         })
                         .take(k)
                         .map(|h| SearchHit {
@@ -2220,15 +2251,13 @@ async fn cluster_multi_search(
                             .with_state(|s| {
                                 raw.into_iter()
                                     .filter(|h| {
-                                        let key = format!("rec:{}", h.id);
-                                        match s.meta.get(&key).and_then(|v| {
-                                            serde_json::from_str::<serde_json::Value>(v).ok()
-                                        }) {
-                                            Some(meta) => {
-                                                valori_search::matches_metadata_filter(&meta, f)
-                                            }
-                                            None => false,
-                                        }
+                                        resolve_record_metadata_for_filter_cluster(s, h.id)
+                                            .is_some_and(|meta| {
+                                                valori_search::matches_metadata_filter(
+                                                    &serde_json::Value::Object(meta),
+                                                    f,
+                                                )
+                                            })
                                     })
                                     .collect()
                             })
@@ -2273,15 +2302,13 @@ async fn cluster_multi_search(
                                 decayed
                                     .into_iter()
                                     .filter(|h| {
-                                        let key = format!("rec:{}", h.id);
-                                        match s.meta.get(&key).and_then(|v| {
-                                            serde_json::from_str::<serde_json::Value>(v).ok()
-                                        }) {
-                                            Some(meta) => {
-                                                valori_search::matches_metadata_filter(&meta, f)
-                                            }
-                                            None => false,
-                                        }
+                                        resolve_record_metadata_for_filter_cluster(s, h.id)
+                                            .is_some_and(|meta| {
+                                                valori_search::matches_metadata_filter(
+                                                    &serde_json::Value::Object(meta),
+                                                    f,
+                                                )
+                                            })
                                     })
                                     .collect()
                             })
@@ -3742,8 +3769,17 @@ async fn cluster_shred_key(
 
 async fn cluster_crypto_status(
     State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
     Path(key_id_hex): Path<String>,
 ) -> Response {
+    // WP7 security pass: standalone's crypto_status_handler already requires
+    // authorize_project_wide(); this cluster twin never did (a named,
+    // documented WP2 asymmetry) — closing it so a collection-scoped key can't
+    // learn crypto-shred key existence on the cluster path when it can't on
+    // standalone.
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let key_id = match hex_to_key_id(&key_id_hex) {
         Some(k) => k,
         None => {
@@ -3769,6 +3805,10 @@ async fn cluster_crypto_status(
 // per-collection ANN indexes; use GET /v1/namespaces/{name}/index for those.
 
 async fn cluster_index_config() -> Response {
+    // No authorization check: the standalone twin (index_config_handler)
+    // has none either — this returns a hardcoded, non-project-specific
+    // string, so there is nothing to leak. Left as-is intentionally.
+    //
     // Cluster mode now supports per-collection ANN indexes (Phase 4.3). The
     // project-wide config endpoint reports the env-level setting; per-collection
     // state is available via GET /v1/namespaces/{name}/index.
@@ -3782,7 +3822,15 @@ async fn cluster_index_config() -> Response {
         .into_response()
 }
 
-async fn cluster_index_rebuild() -> Response {
+async fn cluster_index_rebuild(
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    // WP7 security pass: standalone's index_rebuild_handler already requires
+    // authorize_project_wide(); mirrored here even though this cluster twin
+    // is currently a no-op placeholder, for parity when it is wired for real.
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     // Project-wide index rebuild is a standalone concept (engine rebuilds its
     // global index). In cluster mode, per-collection indexes are built
     // individually via POST /v1/namespaces/{name}/index.
@@ -7390,7 +7438,18 @@ async fn cluster_snapshot_download(
 ///
 /// In cluster mode, also shows the shard count and which shard each namespace
 /// maps to via `namespace_id % shard_count`.
-async fn cluster_shard_routing(State(state): State<DataPlaneState>) -> Response {
+async fn cluster_shard_routing(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    // WP7 security pass: standalone's shard_routing_handler already requires
+    // authorize_project_wide() (WP2 B4) before listing every collection name
+    // in the project — this cluster twin never did (a named, documented WP2
+    // asymmetry), so a key scoped to one collection could enumerate every
+    // other collection's name on the cluster path when it can't on standalone.
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
     let shard_count = state.shard_count as usize;
 
     // Read namespace registry from shard 0's state machine.

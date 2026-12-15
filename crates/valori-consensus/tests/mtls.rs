@@ -66,6 +66,11 @@ struct TestNode {
 }
 
 async fn spawn_tls_node(id: NodeId, tls: RaftTlsConfig) -> TestNode {
+    // WP7: rustls 0.23.48 deprecated this in favor of a post-quantum-capable
+    // provider (aws-lc-rs); ring itself still works identically and this is
+    // a one-time test-process crypto-provider install, not production code —
+    // no need to switch backends just to silence the deprecation.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let config = Arc::new(
         Config {

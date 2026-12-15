@@ -52,25 +52,61 @@ use valori_kernel::types::enums::{EdgeKind, NodeKind};
 /// - If `allowed_dir` is Some, the resolved path must be a child of it.
 /// - If `allowed_dir` is None and the path is absolute, it is rejected.
 /// Post-filter search hits against a metadata predicate.
-/// Fetches each record's metadata from the store and drops non-matching hits.
+///
+/// WP7 fix for `docs/api/known-server-issues.md` #1 ("metadata_filter matches
+/// only the metadata sidecar"): a hit's metadata for filtering purposes is
+/// now the record's own committed metadata (the field `POST /v1/records`
+/// writes and `GET /v1/records/{id}` reads), overlaid by a `rec:{id}`
+/// metadata-sidecar entry when one exists — the sidecar wins on key
+/// conflict, since it is the more recently/explicitly set value for callers
+/// who use it. A record with no metadata at all from either source does not
+/// match any non-empty predicate (there is nothing to compare against).
 fn apply_metadata_filter(
     hits: impl Iterator<Item = (u32, f32)>,
     filter: Option<&serde_json::Map<String, serde_json::Value>>,
-    meta_store: &crate::metadata::MetadataStore,
+    engine: &Engine,
     limit: usize,
 ) -> Vec<(u32, f32)> {
     match filter {
         None => hits.take(limit).collect(),
         Some(f) => hits
             .filter(|(id, _)| {
-                let key = format!("rec:{id}");
-                match meta_store.get(&key) {
-                    Some(meta) => valori_search::matches_metadata_filter(&meta, f),
-                    None => false,
-                }
+                resolve_record_metadata_for_filter(engine, *id).is_some_and(|meta| {
+                    valori_search::matches_metadata_filter(&serde_json::Value::Object(meta), f)
+                })
             })
             .take(limit)
             .collect(),
+    }
+}
+
+/// The record's own committed metadata, overlaid by its `rec:{id}` sidecar
+/// entry if one exists. `None` means neither source has any metadata.
+///
+/// `pub(crate)`: also used by `capabilities.rs`'s `memory_search`, which has
+/// the exact same resolution need for its own metadata-filter pass.
+pub(crate) fn resolve_record_metadata_for_filter(
+    engine: &Engine,
+    id: u32,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let committed = engine
+        .state
+        .get_record(valori_kernel::types::id::RecordId(id))
+        .and_then(|r| r.metadata.as_ref())
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+        .and_then(|v| v.as_object().cloned());
+    let sidecar = engine
+        .metadata
+        .get(&format!("rec:{id}"))
+        .and_then(|v| v.as_object().cloned());
+    match (committed, sidecar) {
+        (Some(mut base), Some(over)) => {
+            base.extend(over);
+            Some(base)
+        }
+        (Some(base), None) => Some(base),
+        (None, Some(over)) => Some(over),
+        (None, None) => None,
     }
 }
 
@@ -1154,7 +1190,7 @@ impl crate::routes::memory::MemoryOps for SharedEngine {
             let hits = engine
                 .search_l2_ns(&req.query_vector, fetch_k, ns)
                 .map_err(|e| EngineError::from(e).into_response())?;
-            let filtered = apply_metadata_filter(hits.into_iter(), mf, &engine.metadata, req.k);
+            let filtered = apply_metadata_filter(hits.into_iter(), mf, &engine, req.k);
             let final_ids: Vec<(u32, f32)> = if use_rerank {
                 let query_text = req.query_text.as_deref().unwrap_or("");
                 let candidates: Vec<(u64, f32)> =
@@ -1860,7 +1896,7 @@ pub(crate) async fn search(
         } else {
             engine.search_l2_ns(&payload.query, fetch_k, ns)?
         };
-        let filtered = apply_metadata_filter(hits.into_iter(), mf, &engine.metadata, payload.k);
+        let filtered = apply_metadata_filter(hits.into_iter(), mf, &engine, payload.k);
         let final_hits = if use_rerank {
             let query_text = payload.query_text.as_deref().unwrap_or("");
             let candidates: Vec<(u64, f32)> =
@@ -2246,12 +2282,8 @@ pub(crate) async fn multi_search(
                         .search_l2_ns(&query, k, ns_id)
                         .map_err(|e| e.to_string())
                         .map(|raw| {
-                            let filtered = apply_metadata_filter(
-                                raw.into_iter(),
-                                mf.as_ref(),
-                                &engine.metadata,
-                                k,
-                            );
+                            let filtered =
+                                apply_metadata_filter(raw.into_iter(), mf.as_ref(), &engine, k);
                             filtered
                                 .into_iter()
                                 .map(|(id, score)| crate::api::MultiSearchHit {
