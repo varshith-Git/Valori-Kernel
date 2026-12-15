@@ -459,6 +459,10 @@ pub fn build_router_with_keys(
         .route("/v1/storage/snapshots/restore", post(restore_from_store))
         .route("/v1/storage/manifest", axum::routing::get(get_manifest))
         .route("/v1/storage/wal", axum::routing::get(list_remote_wal))
+        .route(
+            "/v1/storage/wal/download",
+            axum::routing::get(download_wal_segment),
+        )
         .route("/v1/storage/wal/archive", post(archive_wal_segment))
         .route("/v1/storage/project-data", delete(delete_project_data))
         .route("/v1/records/encrypted", post(insert_encrypted_handler))
@@ -4709,6 +4713,49 @@ async fn list_remote_wal(
         .map_err(|e| EngineError::InvalidInput(format!("object store list failed: {e}")))?;
     let count = segments.len();
     Ok(Json(ListRemoteWalResponse { segments, count }))
+}
+
+#[derive(Deserialize)]
+struct DownloadWalSegmentParams {
+    key: String,
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/v1/storage/wal/download",
+    operation_id = "download_wal_segment",
+    tag = "storage",
+    summary = "Download one archived WAL segment's bytes",
+    description = "`key` is one of the keys `GET /v1/storage/wal` lists. Streams the segment's raw bytes — the \
+                   caller is responsible for writing them into a local event-log directory and triggering \
+                   replay; this does not restore or replay anything itself (WP5 §3).",
+    params(("key" = String, Query, description = "Object-store key of the segment, from `GET /v1/storage/wal`")),
+    security(("BearerAuth" = [])),
+    responses(
+        (status = 200, description = "Segment bytes", content_type = "application/octet-stream", body = crate::openapi::SnapshotBytes),
+        (status = 400, description = "Object store not configured, or no segment with that key", body = ApiError),
+    ),
+))]
+/// `GET /v1/storage/wal/download?key=...` — download an archived WAL segment's raw bytes.
+async fn download_wal_segment(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    Query(params): Query<DownloadWalSegmentParams>,
+) -> Result<Vec<u8>, EngineError> {
+    ctx.authorize_project_wide()
+        .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
+    let object_store = {
+        let engine = state.read().await;
+        engine.object_store.clone()
+    };
+    let os = object_store.ok_or_else(|| {
+        EngineError::InvalidInput(
+            "object store not configured — set VALORI_OBJECT_STORE_URL".into(),
+        )
+    })?;
+    os.download_wal_segment(&params.key)
+        .await
+        .map_err(|e| EngineError::InvalidInput(format!("object store download failed: {e}")))
 }
 
 #[cfg_attr(feature = "utoipa", utoipa::path(

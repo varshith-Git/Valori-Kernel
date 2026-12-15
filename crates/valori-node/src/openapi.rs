@@ -665,6 +665,7 @@ impl Modify for SecurityAddon {
         crate::server::restore_from_store,
         crate::server::get_manifest,
         crate::server::list_remote_wal,
+        crate::server::download_wal_segment,
         crate::server::archive_wal_segment,
         crate::server::delete_project_data,
         // ── ingest ──────────────────────────────────────────────────────────

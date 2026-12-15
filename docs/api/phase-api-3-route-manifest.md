@@ -8,11 +8,11 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 
 ## Totals
 
-- Routes discovered: **104**
-- Public SDK routes: **77**
-- Public routes with `#[utoipa::path]`: **77**
-- Standalone-registered: 96
-- Cluster-registered: 96
+- Routes discovered: **105**
+- Public SDK routes: **78**
+- Public routes with `#[utoipa::path]`: **78**
+- Standalone-registered: 97
+- Cluster-registered: 97
 
 ## By classification
 
@@ -21,7 +21,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `ADMIN` | 7 | no |
 | `DEPRECATED` | 14 | no |
 | `OPERATOR_INTERNAL` | 6 | no |
-| `PUBLIC_SDK` | 76 | yes |
+| `PUBLIC_SDK` | 77 | yes |
 | `PUBLIC_UNAUTH` | 1 | yes |
 
 ## Routes
@@ -121,6 +121,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `POST` | `/v1/storage/snapshots/upload` | `upload_snapshot_to_store` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/storage/wal` | `list_remote_wal` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/storage/wal/archive` | `archive_wal_segment` | PUBLIC_SDK | cluster, standalone | yes |
+| `GET` | `/v1/storage/wal/download` | `download_wal_segment` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/timeline` | `get_timeline` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/tree/build` | `tree_build` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/tree/chain-verify` | `valori_rag::tree::tree_chain_verify` | PUBLIC_SDK | cluster, standalone | yes |

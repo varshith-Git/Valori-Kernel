@@ -3,7 +3,7 @@
 The official, fully-typed TypeScript client for the **Valori Data Plane API** —
 a deterministic vector + knowledge-graph store with BLAKE3-verifiable receipts.
 
-Every one of the contract's **77 operations** is reachable through a
+Every one of the contract's **78 operations** is reachable through a
 handwritten, ergonomic wrapper (see [`api-coverage.yaml`](./api-coverage.yaml)).
 
 API Reference: [app.valori.systems/api-reference](https://app.valori.systems/api-reference/overview)
@@ -176,7 +176,7 @@ the key as `***`.
 ## Architecture
 
 ```
-api/openapi/valori-v1.yaml     ← canonical contract, 77 operations
+api/openapi/valori-v1.yaml     ← canonical contract, 78 operations
         ↓  swagger-typescript-api (pinned in sdk/generator.lock.json)
 generated/valori-api.ts        ← machine-owned, disposable, DO NOT EDIT
         ↓

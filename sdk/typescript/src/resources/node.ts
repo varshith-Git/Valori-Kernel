@@ -358,6 +358,14 @@ export class Storage {
     return this.t.call(() => this.t.api.v1.listArchivedWalSegments(this.t.params()));
   }
   /**
+   * `GET /v1/storage/wal/download`. `key` is one of the keys `listWalSegments()`
+   * returns. Pure bytes — writing them into a local event-log directory and
+   * triggering replay is the caller's responsibility (WP5 §3).
+   */
+  downloadWalSegment(key: string): Promise<V1Data<"downloadWalSegment">> {
+    return this.t.call(() => this.t.api.v1.downloadWalSegment({ key }, this.t.params()));
+  }
+  /**
    * `DELETE /v1/storage/project-data` — idempotently deletes every object this
    * worker's object-store backend can reach and fences late writes from a
    * stale retry. Requires an unrestricted key and a `projectId` matching this

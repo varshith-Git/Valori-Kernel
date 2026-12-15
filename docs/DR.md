@@ -35,41 +35,39 @@ curl http://node1:3000/v1/cluster/status
 
 ---
 
-## 2. Snapshot to S3 (backup)
+## 2. Snapshot to object storage (backup)
+
+**WP5 update:** the hand-rolled `aws s3 cp` + `sort | head -n -7 | xargs rm` script
+this section used to show is gone. It bypassed `manifest.json` entirely — it
+deleted `.snap`/`.hash` objects directly, with no way to know whether the
+object it was about to delete was the one `manifest.json` currently names as
+current, and no generation/fencing awareness at all. That is exactly the
+"count-based deletion that can break recovery chains" WP5 §2/§3 warn against,
+it predates the real object-store integration below, and it never actually
+exercised the configured backend's real client library — favor the
+node's own `VALORI_OBJECT_STORE_URL` integration instead, which:
+
+* uploads the snapshot, rewrites `manifest.json` to name it current, **then**
+  prunes — so the manifest can never be left pointing at a snapshot that is
+  about to be deleted, and the snapshot just uploaded is mathematically never
+  among the ones pruning removes (it is always the newest);
+* works identically against local filesystem, AWS S3, Backblaze B2, and any
+  other S3-compatible backend OpenDAL supports — nothing below is specific to
+  one provider.
 
 ### Automated snapshot + upload
 
-Add this to your crontab or k8s CronJob (runs on the leader):
-
 ```bash
 #!/usr/bin/env bash
-# snapshot_to_s3.sh
+# snapshot_to_object_store.sh — runs on the leader (or the one standalone node).
 set -euo pipefail
 
 VALORI_URL="${VALORI_URL:-http://localhost:3000}"
-S3_BUCKET="${S3_BUCKET:-s3://your-valori-backups}"
-TIMESTAMP=$(date -u +%Y%m%dT%H%M%SZ)
-SNAP_FILE="/tmp/valori_${TIMESTAMP}.snap"
-
-# Download snapshot binary from the node
-curl -sf "$VALORI_URL/v1/snapshot/download" -o "$SNAP_FILE"
-
-# Record the state hash alongside the snapshot (used to verify restore)
-STATE_HASH=$(curl -sf "$VALORI_URL/v1/proof/state" | python3 -c \
-  "import sys,json; print(json.load(sys.stdin)['final_state_hash'])")
-echo "$STATE_HASH" > "${SNAP_FILE}.hash"
-
-# Upload to S3
-aws s3 cp "$SNAP_FILE"       "${S3_BUCKET}/snapshots/${TIMESTAMP}.snap"
-aws s3 cp "${SNAP_FILE}.hash" "${S3_BUCKET}/snapshots/${TIMESTAMP}.hash"
-
-# Retain last 7 daily + 4 weekly snapshots (delete older)
-aws s3 ls "${S3_BUCKET}/snapshots/" \
-  | awk '{print $4}' | grep '\.snap$' | sort | head -n -7 \
-  | xargs -I{} aws s3 rm "${S3_BUCKET}/snapshots/{}"
-
-echo "Snapshot ${TIMESTAMP} uploaded. Hash: ${STATE_HASH}"
-rm -f "$SNAP_FILE" "${SNAP_FILE}.hash"
+# The node itself must already have VALORI_OBJECT_STORE_URL configured
+# (s3://, b2://, or file:// — see AGENTS.md's env var table) — this script
+# only triggers the upload, it never touches object-store credentials.
+curl -sf -X POST "$VALORI_URL/v1/storage/snapshots/upload" | tee /dev/stderr \
+  | python3 -c "import sys,json; r=json.load(sys.stdin); print(f\"uploaded {r['key']} hash={r['state_hash']} pruned={r['pruned']}\")"
 ```
 
 **Kubernetes CronJob:**
@@ -86,15 +84,51 @@ spec:
         spec:
           containers:
           - name: snap
-            image: amazon/aws-cli
-            command: ["/bin/sh", "/scripts/snapshot_to_s3.sh"]
-            env:
-            - name: VALORI_URL
-              value: "http://valori-leader:3000"
-            - name: S3_BUCKET
-              value: "s3://your-valori-backups"
+            image: curlimages/curl
+            command: ["/bin/sh", "-c", "curl -sf -X POST http://valori-leader:3000/v1/storage/snapshots/upload"]
           restartPolicy: OnFailure
 ```
+
+`VALORI_OBJECT_STORE_KEEP` (default 7) controls how many snapshots the upload
+call retains — see `AGENTS.md`'s env var table. There is deliberately no
+equivalent for WAL segments: see "WAL retention" below.
+
+### Archiving WAL segments for point-in-time recovery
+
+A snapshot alone only recovers state as of the last upload. To recover
+exactly up to the moment of failure, sealed (rotated) WAL segments also need
+to be archived — WP5 closed the one missing half of this (download; archive
+and listing already existed):
+
+```bash
+# Archive a sealed segment (the node reads it from local disk and uploads it
+# itself — never pass raw bytes over the wire):
+curl -sf -X POST "$VALORI_URL/v1/storage/wal/archive" \
+  -H 'content-type: application/json' \
+  -d '{"path": "/data/events.log.000001"}'
+
+# List what is archived:
+curl -sf "$VALORI_URL/v1/storage/wal"
+
+# Pull one back down (for the manual replay procedure in §3 below):
+curl -sf "$VALORI_URL/v1/storage/wal/download?key=wal/events.log.000001" -o segment.000001
+```
+
+### WAL retention — deliberately not automated
+
+There is no WAL-pruning endpoint, and this is not an oversight: safely
+deleting an archived WAL segment requires knowing the earliest segment any
+*retained* snapshot would need to replay forward from, and that binding
+(a snapshot's chain-head position) is not yet recorded anywhere a pruner
+could check it — `docs/DURABILITY.md`'s "Snapshots" section names this as a
+real, deferred gap (snapshot-to-WAL-chain-head binding). Per WP5 §3's own
+instruction — "if safe deletion eligibility cannot be established, retain
+the WAL and report the limitation" — that is exactly what this repo does
+today: WAL segments accumulate in object storage until an operator prunes
+them by hand, with the judgment a human and not a count-based script
+provides. Building automatic pruning before that binding exists would risk
+deleting a segment a retained snapshot still needs, which is a worse
+failure than unbounded storage growth.
 
 ---
 
@@ -237,12 +271,22 @@ curl http://localhost:3000/v1/cluster/status
 
 ## 6. Snapshot retention policy
 
+The built-in mechanism (`VALORI_OBJECT_STORE_KEEP`, applied by `POST
+/v1/storage/snapshots/upload` — see §2) is a flat "keep the N most recent"
+count, safely sequenced after the manifest update as described above. It
+does **not** implement day/week tiering on its own. An operator who wants
+the tiered policy below needs their own external job calling
+`GET /v1/storage/snapshots` and deleting specific keys by calling the node
+(never the object store directly — see §2's rationale); this repo does not
+ship that job.
+
 | Snapshot age | Action |
 |---|---|
 | < 7 days | Keep all daily snapshots |
 | 7–28 days | Keep one per week |
 | > 28 days | Delete (or archive to S3 Glacier) |
 
-Store the `.hash` file alongside every snapshot. Never restore a snapshot
-without verifying its hash — a truncated upload or S3 multipart error will
-produce a snapshot whose hash check fails immediately, before any data is loaded.
+Store the `.hash` file alongside every snapshot (`upload_snapshot_and_update_manifest`
+already does this automatically). Never restore a snapshot without
+verifying its hash — a truncated upload or S3 multipart error will produce
+a snapshot whose hash check fails immediately, before any data is loaded.

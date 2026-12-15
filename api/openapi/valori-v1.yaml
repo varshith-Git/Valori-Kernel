@@ -7630,6 +7630,49 @@ paths:
       - storage
       x-required-scope: admin
       x-sdk: true
+  /v1/storage/wal/download:
+    get:
+      description: '`key` is one of the keys `GET /v1/storage/wal` lists. Streams the segment''s raw bytes — the caller is responsible for writing them into a local event-log directory and triggering replay; this does not restore or replay anything itself (WP5 §3).'
+      operationId: download_wal_segment
+      parameters:
+      - description: Object-store key of the segment, from `GET /v1/storage/wal`
+        in: query
+        name: key
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/octet-stream:
+              schema:
+                $ref: '#/components/schemas/SnapshotBytes'
+          description: Segment bytes
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: Object store not configured, or no segment with that key
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`.'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'The presented key authenticated but its scope does not satisfy this operation''s `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`.'
+      security:
+      - BearerAuth: []
+      summary: Download one archived WAL segment's bytes
+      tags:
+      - storage
+      x-required-scope: admin
+      x-sdk: true
   /v1/timeline:
     get:
       description: 'Reads the event log directly, so it reflects committed state only. Known limitation: with `VALORI_SHARD_COUNT > 1` this reads shard 0''s log.'

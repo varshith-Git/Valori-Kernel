@@ -298,3 +298,87 @@ async fn delete_project_data_removes_snapshots_manifest_and_is_idempotent() {
     assert_eq!(deleted_again["fully_cleaned"].as_bool(), Some(true));
     assert_eq!(deleted_again["failed_key_count"].as_u64(), Some(0));
 }
+
+/// WP5 §3: archive -> list -> download must round-trip a WAL segment's exact
+/// bytes. Archival and listing already existed; download did not (the one
+/// WAL lifecycle gap this work package closed) — this proves the full loop.
+#[tokio::test]
+async fn archive_wal_segment_then_download_returns_identical_bytes() {
+    let event_log_dir = tempfile::tempdir().unwrap();
+    let bucket_dir = tempfile::tempdir().unwrap();
+
+    let mut cfg = NodeConfig::default();
+    cfg.max_records = 100;
+    cfg.max_nodes = 50;
+    cfg.max_edges = 50;
+    cfg.event_log_path = Some(event_log_dir.path().join("events.log"));
+
+    let mut engine = Engine::new(&cfg);
+    engine.object_store = Some(Arc::new(
+        valori_node::object_store::ObjectStoreBackend::from_url(&format!(
+            "file://{}",
+            bucket_dir.path().display()
+        ))
+        .unwrap(),
+    ));
+    let shared: SharedEngine = Arc::new(RwLock::new(engine));
+
+    // A "sealed" rotated segment: same directory as the live event log, a
+    // name a real rotation would produce, content that is deliberately not
+    // valid event-log bytes — archive/list/download never parse it, so this
+    // proves the round-trip is a pure byte-for-byte transfer.
+    let sealed_segment = event_log_dir.path().join("events.log.000001");
+    let original_bytes = b"not a real wal segment, just needs to round-trip exactly";
+    std::fs::write(&sealed_segment, original_bytes).unwrap();
+
+    let router = build_router(shared.clone(), None, None);
+    let (status, archived) = post_json(
+        router,
+        "/v1/storage/wal/archive",
+        serde_json::json!({ "path": sealed_segment.to_string_lossy() }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "archive failed: {archived}");
+    let key = archived["key"].as_str().unwrap().to_string();
+    assert_eq!(
+        archived["size_bytes"].as_u64(),
+        Some(original_bytes.len() as u64)
+    );
+
+    let router = build_router(shared.clone(), None, None);
+    let (status, listed) = get_json(router, "/v1/storage/wal").await;
+    assert_eq!(status, StatusCode::OK, "list failed: {listed}");
+    let segments = listed["segments"].as_array().unwrap();
+    assert_eq!(listed["count"].as_u64(), Some(1));
+    assert_eq!(segments[0]["key"].as_str(), Some(key.as_str()));
+
+    let router = build_router(shared.clone(), None, None);
+    let resp = router
+        .oneshot(
+            Request::builder()
+                .uri(format!(
+                    "/v1/storage/wal/download?key={}",
+                    urlencoding_lite(&key)
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK, "download failed: {resp:?}");
+    let downloaded = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert_eq!(
+        downloaded.as_ref(),
+        original_bytes,
+        "downloaded WAL segment bytes must exactly match what was archived"
+    );
+}
+
+/// Minimal percent-encoding for the one character (`/`) a file:// backend's
+/// generated keys actually contain — avoids pulling in a URL-encoding crate
+/// for a single test's query string.
+fn urlencoding_lite(s: &str) -> String {
+    s.replace('/', "%2F")
+}

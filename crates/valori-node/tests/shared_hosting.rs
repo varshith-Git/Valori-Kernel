@@ -638,3 +638,87 @@ async fn shared_event_log_proof_is_reachable_and_project_scoped() {
         "A's token must not read B's event-log proof"
     );
 }
+
+/// WP5 §6: suspend must do more than flip a flag — it flushes, takes a real
+/// snapshot checkpoint, and releases the resident Engine; resume reopens from
+/// that checkpoint + the durable event log exactly like a worker boot would.
+/// `shared_reactivation_restores_serving_and_preserves_state` already proved
+/// the behavior is unchanged from the caller's perspective; this proves the
+/// checkpoint is real (a file on disk, not a no-op) and that a *second*
+/// suspend→resume cycle after a worker restart — so the project is reloaded
+/// from a cold, never-opened-this-process state — still reconstructs
+/// correctly, which only works if suspend genuinely persisted everything
+/// needed rather than relying on anything left over in memory.
+#[tokio::test]
+async fn shared_suspend_checkpoints_to_disk_and_resume_survives_a_worker_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let id = "00000000-0000-0000-0000-0000000000a1";
+    let token = "restart-survivor-token-00000000000000";
+
+    {
+        let host = SharedHost::open(dir.path(), ADMIN, 10).unwrap();
+        let app = host.router();
+        create(&app, id, token).await;
+        seed(&app, id, token, 7.0).await;
+
+        let snapshot_path = dir.path().join(id).join("snapshot.bin");
+        assert!(
+            !snapshot_path.exists(),
+            "a freshly created project must not already have a checkpoint"
+        );
+
+        assert_eq!(
+            call(
+                &app,
+                "PUT",
+                &format!("/shared/projects/{id}/active"),
+                ADMIN,
+                json!({"active": false})
+            )
+            .await
+            .0,
+            StatusCode::NO_CONTENT
+        );
+        assert!(
+            snapshot_path.exists(),
+            "suspend must persist a real snapshot checkpoint, not just flip a flag"
+        );
+        assert!(
+            std::fs::metadata(&snapshot_path).unwrap().len() > 0,
+            "the checkpoint must not be an empty/truncated file"
+        );
+        assert_eq!(
+            call(&app, "GET", &data(id, "/health"), token, Value::Null)
+                .await
+                .0,
+            StatusCode::CONFLICT,
+            "a suspended project's Engine is gone — there is nothing to dispatch to"
+        );
+    } // `host` dropped here — simulates the worker process ending entirely.
+
+    // A brand-new SharedHost::open() in the same directory simulates a cold
+    // worker restart. The suspended project must come back up correctly on
+    // resume despite never having been loaded by *this* process instance.
+    let host = SharedHost::open(dir.path(), ADMIN, 10).unwrap();
+    let app = host.router();
+    assert_eq!(
+        call(
+            &app,
+            "PUT",
+            &format!("/shared/projects/{id}/active"),
+            ADMIN,
+            json!({"active": true})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT,
+        "resume after a cold restart must succeed from the checkpoint + event log alone"
+    );
+    let health = call(&app, "GET", &data(id, "/health"), token, Value::Null).await;
+    assert_eq!(health.0, StatusCode::OK, "{health:?}");
+    assert_eq!(
+        health.1["records"]["live"].as_u64(),
+        Some(1),
+        "the seeded record must have survived suspend, a full process restart, and resume"
+    );
+}

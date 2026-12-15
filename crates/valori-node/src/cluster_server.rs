@@ -1008,6 +1008,10 @@ pub fn build_cluster_router_with_keys(
         )
         .route("/v1/storage/manifest", get(cluster_get_manifest))
         .route("/v1/storage/wal", get(cluster_list_remote_wal))
+        .route(
+            "/v1/storage/wal/download",
+            get(cluster_download_wal_segment),
+        )
         .route("/v1/storage/wal/archive", post(cluster_archive_wal_segment))
         .route(
             "/v1/storage/project-data",
@@ -7161,6 +7165,40 @@ async fn cluster_list_remote_wal(
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": format!("object store list failed: {e}") })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ClusterDownloadWalSegmentParams {
+    key: String,
+}
+
+/// `GET /v1/storage/wal/download?key=...` — download an archived WAL segment's raw bytes.
+/// Same pure bytes-read as the standalone path (WP5 §3) — does not restore or replay anything.
+async fn cluster_download_wal_segment(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    Query(params): Query<ClusterDownloadWalSegmentParams>,
+) -> Response {
+    if ctx.authorize_project_wide().is_err() {
+        return crate::error_codes::forbidden();
+    }
+    let os = match cluster_object_store(&state) {
+        Ok(os) => os,
+        Err(r) => return r,
+    };
+    match os.download_wal_segment(&params.key).await {
+        Ok(bytes) => (
+            StatusCode::OK,
+            [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+            bytes,
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": format!("object store download failed: {e}") })),
         )
             .into_response(),
     }

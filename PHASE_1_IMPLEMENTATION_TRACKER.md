@@ -2,10 +2,11 @@
 
 **Scope of this document:** Work Package 1 (Acknowledged-write durability, including its closeout
 follow-ups below), Work Package 2 (Collection and Project Authorization), Work Package 3 (API Contract
-Convergence) and Work Package 4 (SDK Completion and Developer Experience) — the work packages given
-concrete requirements and acceptance criteria so far. Later work packages (observability, cost,
-single-VM deployment topology, etc.) are referenced in the brief's framing but not detailed with
-requirements/acceptance criteria, so they are not tracked here yet.
+Convergence), Work Package 4 (SDK Completion and Developer Experience) and Work Package 5 (Storage,
+Backup and Recovery Lifecycle) — the work packages given concrete requirements and acceptance criteria
+so far. Later work packages (observability, cost, single-VM deployment topology, etc.) are referenced in
+the brief's framing but not detailed with requirements/acceptance criteria, so they are not tracked here
+yet.
 
 **Baseline:** `VALORI_CURRENT_STATE.md` (Phase 1 audit) + `VALORI_STRATEGIC_DISCOVERY_PHASE_2.md`
 (Phase 2 investigation), both already on disk, read-only inputs, not modified by this work.
@@ -684,3 +685,80 @@ Clean-venv / clean-npm-project install + import + live health() round-trip   →
 Every one of `quickstart.py`, `async_quickstart.py`, `error_handling.py`, `cloud_connection.py`,
 `memory.ts`, `error-handling.ts`, `cloud-connection.ts`, and the pre-existing `quickstart.ts` was run
 against a real locally-started `valori-node` during this work package.
+
+---
+
+## Work Package 5 — Storage, Backup and Recovery Lifecycle
+
+Full detail: `WP5_IMPLEMENTATION_REPORT.md` (standalone report). Summary here per this tracker's
+established format.
+
+**Baseline (before any change):** the real `ObjectStoreBackend` (OpenDAL, identical code path across
+`file://`/`s3://`/`b2://`) already had manifest-safe snapshot upload/prune, snapshot download/restore,
+generation-fenced project-data deletion, project export/import, and WAL archive + list. Two real gaps,
+both exactly where the brief said to look: WAL segments could be archived and listed but never
+downloaded back (the WAL lifecycle was structurally incomplete, not just untested); and shared-hosting
+project suspend was cosmetic — flipping `active: false` never evicted the resident in-memory `Engine`,
+so "suspend" freed nothing.
+
+**What was built:**
+1. **`GET /v1/storage/wal/download`** on both `server.rs` and `cluster_server.rs` — `ObjectStoreBackend::
+   download_wal_segment()` mirrors the existing `download_snapshot`. Registered in `openapi.rs`, both
+   SDKs, both `api-coverage.yaml` manifests, and the route manifest. Contract operation count 77 → 78.
+2. **Fixed a real pre-existing bug found while testing #1**: `list_wal_segments()` didn't filter out the
+   directory-marker entry some backends list alongside a prefix's real contents (confirmed on `file://`:
+   `wal/` itself came back as a 96-byte "segment"). `list_snapshots()` was accidentally immune (filters
+   by `.ends_with(".snap")`); `list_wal_segments()` has no such filter since segment names are arbitrary.
+   Fixed with the same `path.ends_with('/')` skip `delete_all_project_data` already uses. No test had
+   ever exercised `list_wal_segments()` against a populated bucket before this work package's round-trip
+   test did.
+3. **Real project suspend/resume** (`crates/valori-node/src/shared.rs`) — `ProjectSlot` is now
+   `enum { Loaded(Project), Suspended(Manifest) }`. Suspend flushes pending events, writes and verifies a
+   real snapshot checkpoint, persists the manifest as inactive, **then drops the `Project`** (engine,
+   router, everything) — there is nothing left in memory. Resume reopens from disk via the existing
+   `open_project()` path (snapshot + replay — the one reconstruction path, I-11). `dispatch` returns
+   `409 — "project is stopped"` for a `Suspended` slot instead of touching a dead engine.
+   `export_project` now *requires* `Suspended` and reads via `valori_state::bootstrap::recover_from_events()`
+   (the same replay-from-event-log path `import_project`'s own verification already used) instead of a
+   resident engine — strictly more correct, since it can never drift from what replay would actually
+   produce.
+4. **Tests**: `archive_wal_segment_then_download_returns_identical_bytes` (caught the bug in #2);
+   `shared_suspend_checkpoints_to_disk_and_resume_survives_a_worker_restart` (seeds data, suspends,
+   **drops the whole `SharedHost`** to simulate a real process exit, reopens fresh, resumes, asserts the
+   data survived); SDK-wrapper smoke tests for `download_wal_segment` in both SDKs' resource-table tests.
+5. **`docs/DR.md` rewritten, not left stale**: the old snapshot-retention section was a hand-rolled
+   `aws s3 cp` + count-based `xargs aws s3 rm` script that predated the real object-store integration and
+   bypassed its manifest safety entirely — exactly the unsafe deletion pattern WP5 warns against. Replaced
+   with the real `POST /v1/storage/snapshots/upload`/`VALORI_OBJECT_STORE_KEEP` mechanism, plus new
+   subsections for WAL archive/download and why WAL retention stays manual.
+
+**Deliberately not built, named per WP5's own instruction ("if safe deletion eligibility cannot be
+established, retain the WAL and report the limitation"):**
+- **No automatic replay-after-restore** and **no WAL pruning** — both need the snapshot-to-WAL-chain-head
+  binding WP1 already identified and deferred (`docs/DURABILITY.md`). Without it, an automatic step can't
+  tell whether a given segment is already incorporated into a retained snapshot (double-apply) or not yet
+  (silent loss). Manual download (built) + manual, judgment-based pruning is the correct state until that
+  binding exists — not a corner cut.
+- **Export/import field coverage checked against WP5 §7's checklist, not changed**: collections/config,
+  vectors, graph, memory, recovery history all already captured via `event_log` + `namespaces`
+  (I-11-complete replay); indexes are deliberately never serialized (rebuildable from vector data by
+  design, with `namespaces`' `index_kind` as the one piece of "information needed to rebuild" them). No
+  gap found.
+- Storage backend compatibility (local/S3/B2/S3-compatible) — not re-tested per-provider; OpenDAL already
+  makes `file://` and `s3://`/`b2://` the same code path, so the existing suite already covers this.
+- Project deletion / generation fencing — unchanged, re-confirmed via its existing passing test.
+- No new storage microservices, no per-provider custom clients, no advanced PITR UI — none built, per the
+  brief's explicit out-of-scope list.
+
+**Verification run:**
+```
+cargo test -p valori-node --test api_object_store                                → 3 passed (1 new)
+cargo test -p valori-node --test shared_hosting --test shared_hosting_durability → 11 passed (1 new)
+cargo test -p valori-node -p valori-storage -p valori-kernel -p valori-engine     → 98 ok blocks, 0 failed
+cargo fmt --all -- --check                                                        → clean
+cargo clippy -p valori-node -p valori-storage --all-targets -- -D warnings        → clean
+./scripts/sdk-coverage-check.py                                                   → 78/78 both SDKs
+./scripts/sdk-repro-check.sh                                                      → both SDKs byte-reproducible
+cd sdk/python && python -m pytest -q                                            → 346 passed, 22 skipped
+cd sdk/typescript && npx vitest run tests/resources.test.ts                     → 75 passed
+```

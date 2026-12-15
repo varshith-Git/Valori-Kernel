@@ -754,6 +754,19 @@ impl ObjectStoreBackend {
         Ok(buf.to_vec())
     }
 
+    /// Download an archived WAL segment's bytes by key (as returned by
+    /// [`Self::list_wal_segments`]). WP5 §3: closes the "downloading archived
+    /// segments" half of the WAL lifecycle — archival (`archive_wal_segment`)
+    /// and listing (`list_wal_segments`) existed, but nothing could pull the
+    /// bytes back down. The caller is responsible for writing the result to
+    /// the correct position in a local event-log directory and triggering
+    /// replay; this method is the same pure bytes-read `download_snapshot`
+    /// already is, not an automatic restore-and-replay operation.
+    pub async fn download_wal_segment(&self, key: &str) -> Result<Vec<u8>, ObjectStoreError> {
+        let buf = self.op.read(key).await?;
+        Ok(buf.to_vec())
+    }
+
     /// Delete oldest snapshots, keeping the `keep` most recent.
     /// Returns the number of snapshots deleted.
     pub async fn prune_snapshots(&self, keep: usize) -> Result<usize, ObjectStoreError> {
@@ -811,6 +824,14 @@ impl ObjectStoreBackend {
         let mut result: Vec<WalEntry> = Vec::new();
         for entry in &entries {
             let path = entry.path();
+            // WP5 §3: some backends (confirmed on the file:// stand-in) list
+            // the directory marker itself alongside its contents — the same
+            // `path.ends_with('/')` filter `delete_all_project_data` already
+            // applies when collecting keys, applied here too so a listing
+            // used for disaster recovery never reports a non-segment as one.
+            if path.ends_with('/') {
+                continue;
+            }
             let size_bytes = self
                 .op
                 .stat(path)

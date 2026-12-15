@@ -365,6 +365,12 @@ describe("node-scoped resources", () => {
     ["store manifest", (c) => c.storage.manifest(), "GET", "/v1/storage/manifest"],
     ["wal archive", (c) => c.storage.archiveWal("/tmp/w"), "POST", "/v1/storage/wal/archive"],
     ["wal list", (c) => c.storage.listWalSegments(), "GET", "/v1/storage/wal"],
+    [
+      "wal download",
+      (c) => c.storage.downloadWalSegment("wal/events.log.000001"),
+      "GET",
+      "/v1/storage/wal/download",
+    ],
     ["cluster status", (c) => c.cluster.status(), "GET", "/v1/cluster/status"],
     ["cluster health", (c) => c.cluster.health(), "GET", "/v1/cluster/health"],
     ["cluster role", (c) => c.cluster.role(), "GET", "/v1/cluster/role"],

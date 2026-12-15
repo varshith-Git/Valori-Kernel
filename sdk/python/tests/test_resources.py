@@ -348,6 +348,11 @@ def test_memory_maintenance_and_sidecar():
     (lambda c: c.storage.manifest(), "GET", "/v1/storage/manifest"),
     (lambda c: c.storage.archive_wal("/tmp/w"), "POST", "/v1/storage/wal/archive"),
     (lambda c: c.storage.list_wal_segments(), "GET", "/v1/storage/wal"),
+    (
+        lambda c: c.storage.download_wal_segment("wal/events.log.000001"),
+        "GET",
+        "/v1/storage/wal/download",
+    ),
     (lambda c: c.cluster.status(), "GET", "/v1/cluster/status"),
     (lambda c: c.cluster.health(), "GET", "/v1/cluster/health"),
     (lambda c: c.cluster.role(), "GET", "/v1/cluster/role"),

@@ -1304,6 +1304,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/storage/wal/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download one archived WAL segment's bytes
+         * @description `key` is one of the keys `GET /v1/storage/wal` lists. Streams the segment's raw bytes — the caller is responsible for writing them into a local event-log directory and triggering replay; this does not restore or replay anything itself (WP5 §3).
+         */
+        get: operations["download_wal_segment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/timeline": {
         parameters: {
             query?: never;
@@ -7428,6 +7448,56 @@ export interface operations {
             };
             /** @description Object store rejected the write */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    download_wal_segment: {
+        parameters: {
+            query: {
+                /** @description Object-store key of the segment, from `GET /v1/storage/wal` */
+                key: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Segment bytes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": components["schemas"]["SnapshotBytes"];
+                };
+            };
+            /** @description Object store not configured, or no segment with that key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The presented key authenticated but its scope does not satisfy this operation's `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

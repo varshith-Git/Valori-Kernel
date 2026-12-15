@@ -62,11 +62,32 @@ struct Project {
     router: Router,
 }
 
+/// WP5 §6: a project's presence in memory is tied to its `active` flag, not
+/// just gated by it. `Loaded` holds a real resident `Engine` (and the static
+/// pools it allocated); `Suspended` holds only the manifest needed to decide
+/// whether a request should be rejected and to reopen the project on resume.
+/// Suspending a project that was `Loaded` actually drops its `Engine`/
+/// `Router` — the memory a shared-hosting worker frees is the entire point
+/// of suspend existing, not a side effect that may or may not happen.
+enum ProjectSlot {
+    Loaded(Project),
+    Suspended(Manifest),
+}
+
+impl ProjectSlot {
+    fn manifest(&self) -> &Manifest {
+        match self {
+            ProjectSlot::Loaded(p) => &p.manifest,
+            ProjectSlot::Suspended(m) => m,
+        }
+    }
+}
+
 pub struct SharedHost {
     root: PathBuf,
     admin_hash: [u8; 32],
     max_projects: usize,
-    projects: RwLock<BTreeMap<Uuid, Project>>,
+    projects: RwLock<BTreeMap<Uuid, ProjectSlot>>,
 }
 
 impl SharedHost {
@@ -101,8 +122,15 @@ impl SharedHost {
                 &std::fs::read(path.join("project.json")).map_err(|e| e.to_string())?,
             )
             .map_err(|e| e.to_string())?;
-            let project = open_project(&path, manifest)?;
-            projects.insert(id, project);
+            // WP5 §6: a suspended project stays suspended across a worker
+            // restart too — its Engine is not loaded until something resumes
+            // it, the same guarantee suspend itself provides at runtime.
+            let slot = if manifest.active {
+                ProjectSlot::Loaded(open_project(&path, manifest)?)
+            } else {
+                ProjectSlot::Suspended(manifest)
+            };
+            projects.insert(id, slot);
         }
         Ok(Arc::new(Self {
             root,
@@ -211,8 +239,8 @@ async fn create_project(
     let token_hash = *blake3::hash(req.worker_auth_token.as_bytes()).as_bytes();
     let mut projects = host.projects.write().await;
     if let Some(project) = projects.get(&id) {
-        if project.manifest.token_hash != token_hash
-            || project.manifest.max_records != req.max_records
+        if project.manifest().token_hash != token_hash
+            || project.manifest().max_records != req.max_records
         {
             return Err(error(
                 StatusCode::CONFLICT,
@@ -239,7 +267,7 @@ async fn create_project(
     };
     let project = open_project(&path, manifest.clone()).map_err(internal)?;
     persist_manifest(&path, &manifest).map_err(internal)?;
-    projects.insert(id, project);
+    projects.insert(id, ProjectSlot::Loaded(project));
     Ok(StatusCode::CREATED)
 }
 
@@ -247,6 +275,13 @@ async fn create_project(
 struct Active {
     active: bool,
 }
+/// WP5 §6 — Suspend/Resume, connected to the actual storage primitives
+/// already built for durability (WP1) and disaster recovery, not a new
+/// mechanism: suspend flushes acknowledged writes, takes a snapshot
+/// checkpoint and confirms it landed, *then* drops the resident `Engine`;
+/// resume reopens the project the same way a fresh worker boot would
+/// (`open_project`'s `try_recover`), replaying every event since that
+/// checkpoint before traffic is allowed again.
 async fn set_active(
     State(host): State<Arc<SharedHost>>,
     Path(id): Path<Uuid>,
@@ -254,14 +289,51 @@ async fn set_active(
     Json(req): Json<Active>,
 ) -> ApiResult<StatusCode> {
     host.check_admin(&headers)?;
+    let path = host.root.join(id.to_string());
     let mut projects = host.projects.write().await;
-    let project = projects
+    let slot = projects
         .get_mut(&id)
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "project not found"))?;
-    let mut manifest = project.manifest.clone();
-    manifest.active = req.active;
-    persist_manifest(&host.root.join(id.to_string()), &manifest).map_err(internal)?;
-    project.manifest = manifest;
+
+    match (req.active, &*slot) {
+        // Suspend a resident project: fence (manifest flips first so a
+        // request that lands between the flip and eviction below still sees
+        // "stopped"), flush, checkpoint, confirm, then release the Engine.
+        (false, ProjectSlot::Loaded(_)) => {
+            let ProjectSlot::Loaded(project) =
+                std::mem::replace(slot, ProjectSlot::Suspended(slot.manifest().clone()))
+            else {
+                unreachable!("matched Loaded above");
+            };
+            let mut manifest = project.manifest.clone();
+            manifest.active = false;
+            {
+                let mut engine = project.engine.write().await;
+                engine.flush_pending_events().map_err(internal)?;
+                let snapshot_path = engine.save_snapshot(None).map_err(internal)?;
+                if !snapshot_path.exists() {
+                    return Err(internal(
+                        "suspend checkpoint reported success but the snapshot file is missing",
+                    ));
+                }
+            }
+            persist_manifest(&path, &manifest).map_err(internal)?;
+            *slot = ProjectSlot::Suspended(manifest);
+        }
+        // Resume a suspended project: reopen from the durable checkpoint +
+        // event log exactly as a worker boot would, mark active, only then
+        // hand back success — "enable traffic after successful recovery".
+        (true, ProjectSlot::Suspended(manifest)) => {
+            let mut manifest = manifest.clone();
+            manifest.active = true;
+            let project = open_project(&path, manifest.clone()).map_err(internal)?;
+            persist_manifest(&path, &manifest).map_err(internal)?;
+            *slot = ProjectSlot::Loaded(project);
+        }
+        // Already in the requested state — idempotent no-op, matching the
+        // retry-safety §6 asks for.
+        (false, ProjectSlot::Suspended(_)) | (true, ProjectSlot::Loaded(_)) => {}
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -274,11 +346,10 @@ async fn delete_project(
     // The write lock waits for all in-flight dispatches, including response
     // generation, before releasing the engine and its open log files.
     let mut projects = host.projects.write().await;
-    if let Some(project) = projects.get_mut(&id) {
-        let mut manifest = project.manifest.clone();
+    if let Some(slot) = projects.get(&id) {
+        let mut manifest = slot.manifest().clone();
         manifest.active = false;
         persist_manifest(&host.root.join(id.to_string()), &manifest).map_err(internal)?;
-        project.manifest = manifest;
     }
     projects.remove(&id);
     let path = host.root.join(id.to_string());
@@ -297,15 +368,19 @@ async fn dispatch(
     mut req: Request,
 ) -> Response {
     let projects = host.projects.read().await;
-    let Some(project) = projects.get(&id) else {
+    let Some(slot) = projects.get(&id) else {
         return error(StatusCode::NOT_FOUND, "project not found").into_response();
     };
-    if !authorized(req.headers(), &project.manifest.token_hash) {
+    if !authorized(req.headers(), &slot.manifest().token_hash) {
         return error(StatusCode::UNAUTHORIZED, "invalid project credentials").into_response();
     }
-    if !project.manifest.active {
+    // A suspended project has no resident Engine to dispatch to at all — the
+    // 409 here is the same message as before, but it is now also the only
+    // thing standing between a request and an Engine that was never reloaded
+    // (WP5 §6: resume, not an incoming request, is what reopens it).
+    let ProjectSlot::Loaded(project) = slot else {
         return error(StatusCode::CONFLICT, "project is stopped").into_response();
-    }
+    };
     // These are process/file administration, not tenant data operations.
     // Snapshot export and synchronous data operations stay scoped to
     // this project's engine. No global metrics or local model paths escape.
@@ -369,15 +444,16 @@ async fn export_project(
     use base64::Engine as _;
     host.check_admin(&headers)?;
     let projects = host.projects.read().await;
-    let project = projects
+    let slot = projects
         .get(&id)
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "project not found"))?;
-    if project.manifest.active {
+    // WP5 §6/§7: export reads a quiesced project, and since suspend (above)
+    // now actually releases the resident Engine rather than only flipping a
+    // flag, "stopped" and "Suspended" are the same state — there is nothing
+    // left to flush here, it already happened at suspend time.
+    let ProjectSlot::Suspended(_) = slot else {
         return Err(error(StatusCode::CONFLICT, "stop project before export"));
-    }
-    let mut engine = project.engine.write().await;
-    engine.flush_pending_events().map_err(internal)?;
-    engine.flush_metadata().map_err(internal)?;
+    };
     let path = host.root.join(id.to_string());
     let encode = |name: &str| -> Result<String, std::io::Error> {
         Ok(base64::engine::general_purpose::STANDARD.encode(std::fs::read(path.join(name))?))
@@ -389,11 +465,17 @@ async fn export_project(
             Ok(None)
         }
     };
+    // The state hash is re-derived from the durable event log rather than
+    // read off a resident Engine — mirroring exactly what `import_project`
+    // below already does to verify a destination (`recover_from_events`),
+    // now reused on the source side too.
+    let (recovered, _, _) = valori_state::bootstrap::recover_from_events(&path.join("events.log"))
+        .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     Ok(Json(ProjectExport {
         event_log: encode("events.log").map_err(internal)?,
         metadata: optional("events.metadata.json")?,
         namespaces: optional("events.namespaces.json")?,
-        state_hash: valori_kernel::snapshot::blake3::hash_state_blake3(&engine.state)
+        state_hash: valori_kernel::snapshot::blake3::hash_state_blake3(&recovered)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect(),

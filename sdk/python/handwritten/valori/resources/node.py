@@ -57,6 +57,7 @@ from valori_generated.api.snapshot import (
 from valori_generated.api.storage import (
     archive_wal_segment as _archive_wal_segment,
     delete_project_data as _delete_project_data,
+    download_wal_segment as _download_wal_segment,
     get_storage_manifest as _get_storage_manifest,
     list_archived_wal_segments as _list_archived_wal_segments,
     list_object_store_snapshots as _list_object_store_snapshots,
@@ -436,6 +437,15 @@ class Storage(Resource):
     def list_wal_segments(self) -> Any:
         """``GET /v1/storage/wal``."""
         return self._t.call(_list_archived_wal_segments)
+
+    def download_wal_segment(self, key: str) -> Any:
+        """``GET /v1/storage/wal/download``.
+
+        `key` is one of the keys :meth:`list_wal_segments` returns. Pure
+        bytes — writing them into a local event-log directory and triggering
+        replay is the caller's responsibility (WP5 §3).
+        """
+        return self._t.call(_download_wal_segment, key=key)
 
     def delete_project_data(
         self, project_id: str, provisioning_generation: int, deletion_execution_id: str
@@ -826,6 +836,10 @@ class AsyncStorage(Resource):
     async def list_wal_segments(self) -> Any:
         """``GET /v1/storage/wal``."""
         return await self._t.acall(_list_archived_wal_segments)
+
+    async def download_wal_segment(self, key: str) -> Any:
+        """``GET /v1/storage/wal/download``."""
+        return await self._t.acall(_download_wal_segment, key=key)
 
     async def delete_project_data(
         self, project_id: str, provisioning_generation: int, deletion_execution_id: str

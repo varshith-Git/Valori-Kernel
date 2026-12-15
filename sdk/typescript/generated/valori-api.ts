@@ -3526,6 +3526,30 @@ export class GeneratedApi<SecurityDataType extends unknown> {
       }),
 
     /**
+     * @description `key` is one of the keys `GET /v1/storage/wal` lists. Streams the segment's raw bytes — the caller is responsible for writing them into a local event-log directory and triggering replay; this does not restore or replay anything itself (WP5 §3).
+     *
+     * @tags storage
+     * @name DownloadWalSegment
+     * @summary Download one archived WAL segment's bytes
+     * @request GET:/v1/storage/wal/download
+     * @secure
+     */
+    downloadWalSegment: (
+      query: {
+        /** Object-store key of the segment, from `GET /v1/storage/wal` */
+        key: string;
+      },
+      params: RequestParams = {},
+    ) =>
+      this.http.request<Blob, ApiError>({
+        path: `/v1/storage/wal/download`,
+        method: "GET",
+        query: query,
+        secure: true,
+        ...params,
+      }),
+
+    /**
      * @description Sends the text to the configured provider, embeds each entity description, inserts the entities as Concept nodes, and adds relationship edges. Requires `VALORI_EMBED_PROVIDER`. The LLM output is committed to the audit chain, so replay never re-invokes the model.
      *
      * @tags community
