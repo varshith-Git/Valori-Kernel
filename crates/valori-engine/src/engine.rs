@@ -3026,6 +3026,93 @@ mod tests {
     }
 
     #[test]
+    fn crash_between_event_commit_and_namespace_flush_can_lose_a_name_and_reuse_its_id() {
+        // Staff-review finding (APP-1 pre-merge review, distinct from the
+        // snapshot-restore fix above): `create_collection_with_config`
+        // commits AutoCreateNamespace/ConfigureNamespace to the event log
+        // FIRST, then calls `flush_namespaces()` to persist the name->id
+        // sidecar (`namespaces_path`, next to the event log). A crash
+        // between those two steps is a real, not merely theoretical,
+        // window: the event log recovery path in `try_recover()` does NOT
+        // replay namespace events to reconstruct the registry — it calls
+        // `load_namespaces()`, which reads whatever the sidecar last had.
+        // If that's stale, the restarted node has a KernelState with a
+        // configured (named, dimensioned) namespace the registry doesn't
+        // know about at all, AND a `next_id` low enough to hand that same
+        // id to a brand-new, unrelated collection.
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+
+        let id_b = {
+            let mut cfg = tiny_cfg();
+            cfg.event_log_path = Some(log_path.clone());
+            let mut e = Engine::with_config(cfg);
+
+            // "a" is created and flushed normally — not part of the crash window.
+            e.create_collection_with_config("a", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+                .unwrap();
+
+            // "b" is created the same way `create_collection_with_config`
+            // does internally, EXCEPT the final `flush_namespaces()` call
+            // is skipped — simulating a crash right after the durable
+            // event-log commit but before the sidecar write.
+            let id_b = e.namespaces.create("b").unwrap();
+            e.commit_and_apply_ns(
+                &valori_kernel::event::KernelEvent::AutoCreateNamespace { name: String::new() },
+                id_b,
+            )
+            .unwrap();
+            e.commit_and_apply_ns(
+                &valori_kernel::event::KernelEvent::ConfigureNamespace {
+                    namespace_id: id_b,
+                    dim: 4,
+                    metric: valori_domain::Metric::SquaredL2.as_u8(),
+                    index_kind: IndexKind::from_domain(valori_domain::IndexKind::Brute).as_u8(),
+                },
+                id_b,
+            )
+            .unwrap();
+            // `e.flush_namespaces()` deliberately NOT called here.
+            id_b
+        }; // `e` dropped — simulates the process exiting/crashing.
+
+        // Fresh process, same paths, ordinary restart.
+        let mut cfg2 = tiny_cfg();
+        cfg2.event_log_path = Some(log_path);
+        let mut e2 = Engine::with_config(cfg2);
+        e2.try_recover();
+
+        // The kernel state DOES have "b"'s committed, configured namespace.
+        assert!(
+            e2.state.namespace_dim(id_b).is_some(),
+            "the committed ConfigureNamespace event must have survived event-log replay"
+        );
+        // But the registry has forgotten it entirely — this id is "free"
+        // as far as the restarted registry is concerned.
+        assert_eq!(
+            e2.namespaces.resolve(Some("b")),
+            None,
+            "FINDING: the name->id mapping for a durably-committed namespace was \
+             lost because its sidecar flush never happened before the crash"
+        );
+
+        // The dangerous case: a brand-new collection created with the SAME
+        // dimension as the orphaned one. `CollectionRegistry::set_config`
+        // treats a matching dimension as idempotent (no error) — so this
+        // succeeds, silently aliasing "d" onto "b"'s already-populated
+        // namespace, with no error and no indication anything is wrong.
+        let id_d = e2
+            .create_collection_with_config("d", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .unwrap();
+        assert_eq!(
+            id_d, id_b,
+            "FINDING: a new collection with the orphaned namespace's own dimension \
+             silently aliases onto it — 'd' now shares a namespace_id with the lost \
+             'b' and any of its data, with no error raised at all"
+        );
+    }
+
+    #[test]
     fn streaming_encoder_matches_buffered() {
         // write_snapshot_to_writer must produce bit-for-bit identical bytes to
         // snapshot() so callers can switch without a format change.
