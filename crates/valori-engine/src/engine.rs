@@ -2777,7 +2777,18 @@ impl Engine {
         if !m_data.is_empty() {
             self.metadata.restore(m_data);
         }
-        if let Some(reg) = ns_registry {
+        if let Some(mut reg) = ns_registry {
+            // `next_id` must never move backward on restore: a collection
+            // created after this snapshot was taken (but before it was
+            // restored) already consumed ids up to the CURRENT next_id.
+            // Adopting the snapshot's (older, lower) next_id verbatim would
+            // let a brand-new collection created after this restore be
+            // handed one of those already-recorded ids — silently
+            // resolving an existing stored (name, namespace_id) binding
+            // (e.g. an application_sources row) to unrelated data. The
+            // name/config map itself is still restored as-is: that part
+            // genuinely should reflect the older point in time.
+            reg.next_id = reg.next_id.max(self.namespaces.next_id);
             self.namespaces = reg;
         }
         self.sync_collection_indexes_from_state();
@@ -2958,6 +2969,60 @@ mod tests {
         let mut e2 = Engine::with_config(tiny_cfg());
         e2.restore(&snap).unwrap();
         assert_eq!(e2.record_count(), 1);
+    }
+
+    #[test]
+    fn restoring_an_older_snapshot_never_lets_next_id_go_backward() {
+        // APP-1 kernel identity verification: does an application_sources
+        // row recorded as (collection_name, collection_namespace_id) at
+        // time T stay correct after an operator restores an OLDER snapshot
+        // (`POST /v1/snapshot/restore`)? It did NOT before this fix —
+        // restore() overwrote `self.namespaces` (including `next_id`)
+        // wholesale from the older snapshot, so a collection created AFTER
+        // the snapshot could have its id handed to an unrelated, brand-new
+        // collection created after the restore. `restore_from_components`
+        // now floors the restored `next_id` at the current one, which this
+        // test proves closes the gap (see that function's own comment).
+        let mut e = Engine::with_config(tiny_cfg());
+
+        let customers_v1 = e
+            .create_collection_with_config("customers", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .unwrap();
+        let snap_before_drop = e.snapshot().unwrap();
+
+        e.drop_collection("customers").unwrap();
+        let customers_v2 = e
+            .create_collection_with_config("customers", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .unwrap();
+        // Confirmed by collection.rs's own registry tests too: drop+create
+        // within one live registry never reuses the id.
+        assert_ne!(
+            customers_v1, customers_v2,
+            "a live drop+recreate must not reuse the namespace id"
+        );
+
+        // An application_sources row recorded RIGHT NOW would point at
+        // (name="customers", namespace_id=customers_v2).
+        let recorded_namespace_id = customers_v2;
+
+        // An operator restores the OLDER snapshot (taken before the drop).
+        e.restore(&snap_before_drop).unwrap();
+        assert_eq!(
+            e.namespaces.resolve(Some("customers")),
+            Some(customers_v1),
+            "restore rolled the registry back to the pre-drop mapping"
+        );
+
+        // A brand-new, unrelated collection created after the restore must
+        // NOT be handed the already-recorded id above.
+        let new_unrelated = e
+            .create_collection_with_config("orders", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .unwrap();
+        assert_ne!(
+            new_unrelated, recorded_namespace_id,
+            "a namespace id an application source already recorded must never be \
+             reassigned to an unrelated collection after a restore"
+        );
     }
 
     #[test]
