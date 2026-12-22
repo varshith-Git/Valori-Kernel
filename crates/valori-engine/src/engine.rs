@@ -3093,13 +3093,23 @@ mod tests {
         let mut e = Engine::with_config(tiny_cfg());
 
         let customers_v1 = e
-            .create_collection_with_config("customers", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .create_collection_with_config(
+                "customers",
+                4,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
             .unwrap();
         let snap_before_drop = e.snapshot().unwrap();
 
         e.drop_collection("customers").unwrap();
         let customers_v2 = e
-            .create_collection_with_config("customers", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .create_collection_with_config(
+                "customers",
+                4,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
             .unwrap();
         // Confirmed by collection.rs's own registry tests too: drop+create
         // within one live registry never reuses the id.
@@ -3123,7 +3133,12 @@ mod tests {
         // A brand-new, unrelated collection created after the restore must
         // NOT be handed the already-recorded id above.
         let new_unrelated = e
-            .create_collection_with_config("orders", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .create_collection_with_config(
+                "orders",
+                4,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
             .unwrap();
         assert_ne!(
             new_unrelated, recorded_namespace_id,
@@ -3162,7 +3177,12 @@ mod tests {
             let mut e = Engine::with_config(cfg);
 
             let id_a = e
-                .create_collection_with_config("a", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+                .create_collection_with_config(
+                    "a",
+                    4,
+                    valori_domain::Metric::SquaredL2,
+                    valori_domain::IndexKind::Brute,
+                )
                 .unwrap();
 
             // Crash DURING creation of "b": commit the same two events
@@ -3171,7 +3191,9 @@ mod tests {
             // durable event-log commit but before the sidecar write.
             let id_b = e.namespaces.create("b").unwrap();
             e.commit_and_apply_ns(
-                &valori_kernel::event::KernelEvent::AutoCreateNamespace { name: "b".to_string() },
+                &valori_kernel::event::KernelEvent::AutoCreateNamespace {
+                    name: "b".to_string(),
+                },
                 id_b,
             )
             .unwrap();
@@ -3188,7 +3210,12 @@ mod tests {
             // `e.flush_namespaces()` deliberately NOT called — crash #1.
 
             let id_c = e
-                .create_collection_with_config("c", 8, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+                .create_collection_with_config(
+                    "c",
+                    8,
+                    valori_domain::Metric::SquaredL2,
+                    valori_domain::IndexKind::Brute,
+                )
                 .unwrap();
             // Crash DURING deletion of "c": commit the DropNamespace event
             // (as `drop_collection` does) but skip its own trailing
@@ -3197,7 +3224,9 @@ mod tests {
             let dropped_id = e.namespaces.drop("c").unwrap();
             assert_eq!(dropped_id, id_c);
             e.commit_and_apply_ns(
-                &valori_kernel::event::KernelEvent::DropNamespace { name: "c".to_string() },
+                &valori_kernel::event::KernelEvent::DropNamespace {
+                    name: "c".to_string(),
+                },
                 id_c,
             )
             .unwrap();
@@ -3230,7 +3259,12 @@ mod tests {
         // A brand-new collection, same dimension as the lost "c", must get
         // a FRESH id — never alias onto "c"'s already-populated namespace.
         let id_d = e2
-            .create_collection_with_config("d", 8, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+            .create_collection_with_config(
+                "d",
+                8,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
             .unwrap();
         assert_ne!(
             id_d, id_c,
@@ -3277,7 +3311,12 @@ mod tests {
             cfg.wal_path = Some(wal_path.clone());
             let mut e = Engine::with_config(cfg);
             let id_a = e
-                .create_collection_with_config("a", 4, valori_domain::Metric::SquaredL2, valori_domain::IndexKind::Brute)
+                .create_collection_with_config(
+                    "a",
+                    4,
+                    valori_domain::Metric::SquaredL2,
+                    valori_domain::IndexKind::Brute,
+                )
                 .unwrap();
             (id_a, 4u32)
         };
