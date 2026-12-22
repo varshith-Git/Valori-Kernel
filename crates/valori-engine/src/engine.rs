@@ -77,6 +77,32 @@ pub struct EngineHealth {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub embed_provider: Option<String>,
     pub shard_count: usize,
+    pub capabilities: EngineCapabilities,
+}
+
+/// Explicit, named feature flags for behavior that changed in a way a
+/// caller may need to gate on — never inferred from `EngineHealth::version`
+/// alone (a semver string says nothing about which internal persistence
+/// fix landed in a given build). A capability's ABSENCE (this whole
+/// struct, or a given field, missing from an older worker's `/health`
+/// JSON — `serde` simply omits fields that didn't exist on that build) is
+/// not request to assume the newer behavior; callers must treat a missing
+/// field exactly like `false`.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct EngineCapabilities {
+    /// `true` once collection identity (the name->namespace_id map and the
+    /// id allocator's high-water mark) is reconstructed by replaying
+    /// `AutoCreateNamespace`/`DropNamespace`/`ConfigureNamespace` from the
+    /// durable event log on recovery (`Engine::
+    /// rebuild_namespaces_from_journal`), rather than trusting a
+    /// separately-flushed sidecar that can go stale across a crash. A
+    /// caller that stores a `namespace_id` durably (e.g. a Cloud control
+    /// plane's `application_sources` row) and expects it to keep meaning
+    /// the same collection across this worker's restarts MUST require
+    /// this capability first — see that function's own doc comment for
+    /// exactly which crash window it closes, and which one (WAL-only
+    /// persistence) it deliberately does not.
+    pub collection_identity_durable: bool,
 }
 
 /// Result of [`Engine::try_recover`].
@@ -564,6 +590,64 @@ impl Engine {
         Ok(())
     }
 
+    /// Reconstructs the namespace registry (name->id map, `next_id`,
+    /// per-namespace vector config) by replaying `AutoCreateNamespace`/
+    /// `DropNamespace`/`ConfigureNamespace` from the durable event journal
+    /// — the event log becomes the single authoritative source for
+    /// collection identity on recovery, exactly like it already is for
+    /// `KernelState` itself, instead of trusting a separately-flushed
+    /// `namespaces.json` sidecar that can lag behind a crash. This mirrors
+    /// `ValoriStateMachine`'s existing cluster-mode design (see
+    /// `AutoCreateNamespace`'s own doc comment: the name "rides in the
+    /// event... so the consensus-layer registry can replay it") — this is
+    /// that same replay, finally also done for the standalone path.
+    ///
+    /// Entries with an empty name are pre-this-fix legacy events (every
+    /// standalone create/drop logged `name: String::new()` before this
+    /// change): their name can never be recovered, but `next_id` still
+    /// advances past their id so it's never handed out again. This keeps
+    /// old event logs safe to replay without requiring a backfill.
+    fn rebuild_namespaces_from_journal(
+        journal: &valori_storage::events::EventJournal,
+    ) -> CollectionRegistry {
+        let mut reg = CollectionRegistry::new();
+        for (event, ns_id) in journal.committed_with_namespaces() {
+            match event {
+                valori_kernel::event::KernelEvent::AutoCreateNamespace { name } => {
+                    if name.is_empty() {
+                        reg.next_id = reg.next_id.max(ns_id.wrapping_add(1));
+                    } else {
+                        reg.create(name);
+                    }
+                }
+                valori_kernel::event::KernelEvent::DropNamespace { .. } => {
+                    if let Some(existing_name) = reg.name_for(ns_id).map(str::to_string) {
+                        reg.drop(&existing_name);
+                    }
+                }
+                valori_kernel::event::KernelEvent::ConfigureNamespace {
+                    namespace_id,
+                    dim,
+                    metric,
+                    ..
+                } => {
+                    if let Some(m) = valori_domain::Metric::from_u8(*metric) {
+                        let _ = reg.set_config(
+                            *namespace_id,
+                            valori_metadata::collection::CollectionVectorConfig {
+                                dim: *dim,
+                                metric: m,
+                            },
+                        );
+                    }
+                    reg.next_id = reg.next_id.max(namespace_id.wrapping_add(1));
+                }
+                _ => {}
+            }
+        }
+        reg
+    }
+
     // ── Observability ─────────────────────────────────────────────────────────
 
     pub fn health(&self) -> EngineHealth {
@@ -627,6 +711,17 @@ impl Engine {
             embed_enabled: self.embed_config.is_some(),
             embed_provider: self.embed_config.as_ref().map(|c| c.provider.clone()),
             shard_count: self.shard_count,
+            capabilities: EngineCapabilities {
+                // Only the event-log persistence path reconstructs
+                // collection identity from the durable journal
+                // (`rebuild_namespaces_from_journal`) on recovery. WAL-only
+                // and snapshot-only (no event log) deployments still rely
+                // on the namespace sidecar / embedded snapshot registry
+                // and remain exposed to the same-dimension alias risk —
+                // see `wal_only_recovery_still_protects_namespace_ids_via_
+                // state_configs`'s doc comment.
+                collection_identity_durable: matches!(self.persistence, Persistence::EventLog(_)),
+            },
         }
     }
 
@@ -1144,7 +1239,7 @@ impl Engine {
         })?;
         self.commit_and_apply_ns(
             &valori_kernel::event::KernelEvent::AutoCreateNamespace {
-                name: String::new(),
+                name: name.to_string(),
             },
             id,
         )?;
@@ -1314,7 +1409,7 @@ impl Engine {
         // mutating state (and bumping its hashed version counter) directly.
         self.commit_and_apply_ns(
             &valori_kernel::event::KernelEvent::DropNamespace {
-                name: String::new(),
+                name: name.to_string(),
             },
             id,
         )?;
@@ -2669,6 +2764,13 @@ impl Engine {
                             self.persistence = Persistence::Ephemeral;
                             match EventLogWriter::open(&log_path, Some(dim)) {
                                 Ok(log_writer) => {
+                                    // The event log is the single
+                                    // authoritative source for collection
+                                    // identity on this path — computed
+                                    // BEFORE `recovered_journal` is moved
+                                    // into the EventCommitter below.
+                                    let rebuilt_namespaces =
+                                        Self::rebuild_namespaces_from_journal(&recovered_journal);
                                     let state_for_committer = recovered_state.clone();
                                     self.state = recovered_state;
                                     self.persistence = Persistence::EventLog(EventCommitter::new(
@@ -2680,7 +2782,12 @@ impl Engine {
                                     self.auto_tier_check();
                                     self.load_metadata().ok();
                                     self.sync_metadata_from_state();
-                                    self.load_namespaces().ok();
+                                    self.namespaces = rebuilt_namespaces;
+                                    self.sync_collection_indexes_from_state();
+                                    // Self-heal the sidecar so the fast
+                                    // (non-recovery) read path reflects the
+                                    // now-correct, event-log-derived state.
+                                    self.flush_namespaces().ok();
                                     return RecoveryMode::EventLog(count);
                                 }
                                 Err(e) => {
@@ -2777,7 +2884,18 @@ impl Engine {
         if !m_data.is_empty() {
             self.metadata.restore(m_data);
         }
-        if let Some(reg) = ns_registry {
+        if let Some(mut reg) = ns_registry {
+            // `next_id` must never move backward on restore: a collection
+            // created after this snapshot was taken (but before it was
+            // restored) already consumed ids up to the CURRENT next_id.
+            // Adopting the snapshot's (older, lower) next_id verbatim would
+            // let a brand-new collection created after this restore be
+            // handed one of those already-recorded ids — silently
+            // resolving an existing stored (name, namespace_id) binding
+            // (e.g. an application_sources row) to unrelated data. The
+            // name/config map itself is still restored as-is: that part
+            // genuinely should reflect the older point in time.
+            reg.next_id = reg.next_id.max(self.namespaces.next_id);
             self.namespaces = reg;
         }
         self.sync_collection_indexes_from_state();
@@ -2958,6 +3076,273 @@ mod tests {
         let mut e2 = Engine::with_config(tiny_cfg());
         e2.restore(&snap).unwrap();
         assert_eq!(e2.record_count(), 1);
+    }
+
+    #[test]
+    fn restoring_an_older_snapshot_never_lets_next_id_go_backward() {
+        // APP-1 kernel identity verification: does an application_sources
+        // row recorded as (collection_name, collection_namespace_id) at
+        // time T stay correct after an operator restores an OLDER snapshot
+        // (`POST /v1/snapshot/restore`)? It did NOT before this fix —
+        // restore() overwrote `self.namespaces` (including `next_id`)
+        // wholesale from the older snapshot, so a collection created AFTER
+        // the snapshot could have its id handed to an unrelated, brand-new
+        // collection created after the restore. `restore_from_components`
+        // now floors the restored `next_id` at the current one, which this
+        // test proves closes the gap (see that function's own comment).
+        let mut e = Engine::with_config(tiny_cfg());
+
+        let customers_v1 = e
+            .create_collection_with_config(
+                "customers",
+                4,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
+            .unwrap();
+        let snap_before_drop = e.snapshot().unwrap();
+
+        e.drop_collection("customers").unwrap();
+        let customers_v2 = e
+            .create_collection_with_config(
+                "customers",
+                4,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
+            .unwrap();
+        // Confirmed by collection.rs's own registry tests too: drop+create
+        // within one live registry never reuses the id.
+        assert_ne!(
+            customers_v1, customers_v2,
+            "a live drop+recreate must not reuse the namespace id"
+        );
+
+        // An application_sources row recorded RIGHT NOW would point at
+        // (name="customers", namespace_id=customers_v2).
+        let recorded_namespace_id = customers_v2;
+
+        // An operator restores the OLDER snapshot (taken before the drop).
+        e.restore(&snap_before_drop).unwrap();
+        assert_eq!(
+            e.namespaces.resolve(Some("customers")),
+            Some(customers_v1),
+            "restore rolled the registry back to the pre-drop mapping"
+        );
+
+        // A brand-new, unrelated collection created after the restore must
+        // NOT be handed the already-recorded id above.
+        let new_unrelated = e
+            .create_collection_with_config(
+                "orders",
+                4,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
+            .unwrap();
+        assert_ne!(
+            new_unrelated, recorded_namespace_id,
+            "a namespace id an application source already recorded must never be \
+             reassigned to an unrelated collection after a restore"
+        );
+    }
+
+    #[test]
+    fn crash_between_event_commit_and_namespace_flush_no_longer_loses_identity() {
+        // Correctness regression test — was a reproduction of a real bug
+        // before the fix (see commit history): `create_collection_with_
+        // config`/`drop_collection` commit AutoCreateNamespace/
+        // ConfigureNamespace/DropNamespace to the event log, THEN call
+        // `flush_namespaces()` to persist the name->id sidecar. A crash in
+        // that window used to lose the name->id mapping entirely (the old
+        // recovery path trusted the possibly-stale sidecar) and could let
+        // next_id hand a brand-new, same-dimension collection the exact
+        // id of the orphaned one.
+        //
+        // Fixed by making the event log itself the single authoritative
+        // source for collection identity on recovery:
+        // `Engine::rebuild_namespaces_from_journal` replays
+        // AutoCreateNamespace/DropNamespace/ConfigureNamespace from the
+        // durable journal (every event now carries the real name — see
+        // that function's and `AutoCreateNamespace`'s own doc comments),
+        // and `try_recover()`'s event-log path uses that instead of the
+        // sidecar. This proves BOTH the create-crash and the
+        // drop-crash windows, and same-dimension recreation after each.
+        let dir = tempfile::tempdir().unwrap();
+        let log_path = dir.path().join("events.log");
+
+        let (id_a, id_b, id_c) = {
+            let mut cfg = tiny_cfg();
+            cfg.event_log_path = Some(log_path.clone());
+            let mut e = Engine::with_config(cfg);
+
+            let id_a = e
+                .create_collection_with_config(
+                    "a",
+                    4,
+                    valori_domain::Metric::SquaredL2,
+                    valori_domain::IndexKind::Brute,
+                )
+                .unwrap();
+
+            // Crash DURING creation of "b": commit the same two events
+            // `create_collection_with_config` would, but skip the final
+            // `flush_namespaces()` — simulating a crash right after the
+            // durable event-log commit but before the sidecar write.
+            let id_b = e.namespaces.create("b").unwrap();
+            e.commit_and_apply_ns(
+                &valori_kernel::event::KernelEvent::AutoCreateNamespace {
+                    name: "b".to_string(),
+                },
+                id_b,
+            )
+            .unwrap();
+            e.commit_and_apply_ns(
+                &valori_kernel::event::KernelEvent::ConfigureNamespace {
+                    namespace_id: id_b,
+                    dim: 4,
+                    metric: valori_domain::Metric::SquaredL2.as_u8(),
+                    index_kind: IndexKind::from_domain(valori_domain::IndexKind::Brute).as_u8(),
+                },
+                id_b,
+            )
+            .unwrap();
+            // `e.flush_namespaces()` deliberately NOT called — crash #1.
+
+            let id_c = e
+                .create_collection_with_config(
+                    "c",
+                    8,
+                    valori_domain::Metric::SquaredL2,
+                    valori_domain::IndexKind::Brute,
+                )
+                .unwrap();
+            // Crash DURING deletion of "c": commit the DropNamespace event
+            // (as `drop_collection` does) but skip its own trailing
+            // `flush_namespaces()` — simulating a crash right after the
+            // durable drop commits but before the sidecar reflects it.
+            let dropped_id = e.namespaces.drop("c").unwrap();
+            assert_eq!(dropped_id, id_c);
+            e.commit_and_apply_ns(
+                &valori_kernel::event::KernelEvent::DropNamespace {
+                    name: "c".to_string(),
+                },
+                id_c,
+            )
+            .unwrap();
+            // `e.flush_namespaces()` deliberately NOT called — crash #2.
+
+            (id_a, id_b, id_c)
+        }; // `e` dropped — simulates the process exiting/crashing.
+
+        // Fresh process, same paths, ordinary restart.
+        let mut cfg2 = tiny_cfg();
+        cfg2.event_log_path = Some(log_path.clone());
+        let mut e2 = Engine::with_config(cfg2);
+        e2.try_recover();
+
+        // "a" (never part of a crash window) is unaffected.
+        assert_eq!(e2.namespaces.resolve(Some("a")), Some(id_a));
+        // "b"'s name is now recovered, not lost — reconstructed from the
+        // durably-committed events, independent of the sidecar's timing.
+        assert_eq!(
+            e2.namespaces.resolve(Some("b")),
+            Some(id_b),
+            "the name->id mapping for a durably-committed namespace must survive \
+             a crash before its sidecar flush, by replaying the event log"
+        );
+        assert!(e2.state.namespace_dim(id_b).is_some());
+        // "c" was dropped (durably) before the crash — correctly absent,
+        // and its id must never be handed out again.
+        assert_eq!(e2.namespaces.resolve(Some("c")), None);
+
+        // A brand-new collection, same dimension as the lost "c", must get
+        // a FRESH id — never alias onto "c"'s already-populated namespace.
+        let id_d = e2
+            .create_collection_with_config(
+                "d",
+                8,
+                valori_domain::Metric::SquaredL2,
+                valori_domain::IndexKind::Brute,
+            )
+            .unwrap();
+        assert_ne!(
+            id_d, id_c,
+            "a same-dimension collection created after recovery must never reuse \
+             an id that already has real data, even one the crash orphaned"
+        );
+        // And "b" itself (recovered, still live) must never be reused either.
+        assert_ne!(id_d, id_b);
+
+        // The sidecar self-heals: a second restart from this point (no
+        // further crash) must agree with the first recovery exactly.
+        drop(e2);
+        let mut cfg3 = tiny_cfg();
+        cfg3.event_log_path = Some(log_path);
+        let mut e3 = Engine::with_config(cfg3);
+        e3.try_recover();
+        assert_eq!(e3.namespaces.resolve(Some("a")), Some(id_a));
+        assert_eq!(e3.namespaces.resolve(Some("b")), Some(id_b));
+        assert_eq!(e3.namespaces.resolve(Some("c")), None);
+        assert_eq!(e3.namespaces.resolve(Some("d")), Some(id_d));
+    }
+
+    #[test]
+    fn wal_only_recovery_still_protects_namespace_ids_via_state_configs() {
+        // WAL-only persistence (no event_log_path, no snapshot_path) has no
+        // namespace sidecar at all (`namespaces_path` is only derived from
+        // `event_log_path.or(snapshot_path)`), and `replay_wal` only
+        // applies events to `KernelState`, never to `self.namespaces` — so
+        // a WAL-only engine's registry starts completely fresh after every
+        // restart, by design (no names are ever recoverable on this path).
+        // This test pins the one safety property that DOES hold even here:
+        // `KernelState` itself (replayed from the WAL) still has
+        // `namespace_dim` for every configured namespace, which
+        // `apply_event_ns`'s own `NamespaceAlreadyConfigured` check
+        // consults — so a fresh collection that happens to reuse a
+        // previously-used id with a DIFFERENT dimension is still rejected,
+        // even though this path cannot recover names or prevent a
+        // same-dimension alias the way the event-log path now does.
+        let dir = tempfile::tempdir().unwrap();
+        let wal_path = dir.path().join("events.wal");
+
+        let (id_a, dim_a) = {
+            let mut cfg = tiny_cfg();
+            cfg.wal_path = Some(wal_path.clone());
+            let mut e = Engine::with_config(cfg);
+            let id_a = e
+                .create_collection_with_config(
+                    "a",
+                    4,
+                    valori_domain::Metric::SquaredL2,
+                    valori_domain::IndexKind::Brute,
+                )
+                .unwrap();
+            (id_a, 4u32)
+        };
+
+        let mut cfg2 = tiny_cfg();
+        cfg2.wal_path = Some(wal_path);
+        let mut e2 = Engine::with_config(cfg2);
+        e2.try_recover();
+
+        // Confirmed design limitation, not a silent corruption: the name
+        // is gone (no sidecar, no replay-into-registry on this path)...
+        assert_eq!(e2.namespaces.resolve(Some("a")), None);
+        // ...but the kernel state still knows id_a is configured at dim 4,
+        assert_eq!(e2.state.namespace_dim(id_a), Some(dim_a as usize));
+        // ...so reusing it with a mismatched dimension is still rejected.
+        let mismatched = e2.create_collection_with_config(
+            "e",
+            8,
+            valori_domain::Metric::SquaredL2,
+            valori_domain::IndexKind::Brute,
+        );
+        assert!(
+            mismatched.is_err() || e2.namespaces.resolve(Some("e")) != Some(id_a),
+            "a WAL-only restart must not let a new collection silently alias a \
+             previously-configured id with an incompatible dimension"
+        );
     }
 
     #[test]

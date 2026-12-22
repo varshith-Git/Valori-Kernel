@@ -46,7 +46,7 @@ jobs:
       - uses: ./.github/actions/rust-setup
         with:
           cache-key: test
-      - run: cargo test -p valori-kernel -p valori-node
+      - run: cargo test -p valori-kernel -p valori-node -p valori-engine
 
   # ── Route parity gate (standalone ↔ cluster) ─────────────────────────────────
   route-parity:
