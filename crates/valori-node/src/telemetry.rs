@@ -1,9 +1,39 @@
 // Copyright (c) 2025 Varshith Gudur. Dual-licensed under MIT OR Apache-2.0.
-use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+use metrics_exporter_prometheus::{Matcher, PrometheusBuilder, PrometheusHandle};
 use std::sync::OnceLock;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 static PROM_HANDLE: OnceLock<PrometheusHandle> = OnceLock::new();
+
+/// Bucket boundaries, in seconds, applied to every metric whose name ends in
+/// `_duration_seconds` (Phase 1.5 verification finding: without this,
+/// `metrics-exporter-prometheus` 0.12 renders every histogram as a
+/// Prometheus *summary* with only a `quantile="0"`/`quantile="1"` sample —
+/// i.e. min/max, not real quantiles — and `histogram_quantile()` in PromQL
+/// does not work against it at all, since that function requires `_bucket`
+/// series). Span: 100µs (in-memory kernel apply, NVMe fsync) to 60s (a full
+/// WAL replay or snapshot write on a large, slow-disk deployment at
+/// startup/shutdown). One shared ladder across every duration metric in the
+/// workspace, denser at the low end where commit/fsync operations live,
+/// because every current duration metric's real range fits inside it and a
+/// second, metric-specific bucket set isn't justified by any metric actually
+/// falling outside this range.
+pub const DURATION_BUCKETS: &[f64] = &[
+    0.0001, 0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
+    60.0,
+];
+
+/// Apply [`DURATION_BUCKETS`] to every `_duration_seconds` metric. Shared
+/// between `init_telemetry()` and tests so a test verifies the exact
+/// production bucket configuration, not a re-typed copy of it.
+pub fn configure_histogram_buckets(builder: PrometheusBuilder) -> PrometheusBuilder {
+    builder
+        .set_buckets_for_metric(
+            Matcher::Suffix("_duration_seconds".to_string()),
+            DURATION_BUCKETS,
+        )
+        .expect("DURATION_BUCKETS is a non-empty, valid static bucket list")
+}
 
 /// Initialize telemetry (logs + metrics)
 pub fn init_telemetry() {
@@ -17,7 +47,7 @@ pub fn init_telemetry() {
         .init();
 
     // 2. Initialize Metrics (Prometheus)
-    let builder = PrometheusBuilder::new();
+    let builder = configure_histogram_buckets(PrometheusBuilder::new());
     let handle = builder
         .install_recorder()
         .expect("failed to install Prometheus recorder");

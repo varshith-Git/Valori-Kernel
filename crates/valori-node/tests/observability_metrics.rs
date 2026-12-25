@@ -301,4 +301,82 @@ async fn observability_metrics_report_real_values() {
             );
         }
     }
+
+    // ── Cardinality budget: the namespace cap IS the series-growth bound ───
+    // `valori_kernel::types::id::MAX_NAMESPACES` / `CollectionRegistry::create`
+    // (`crates/valori-metadata/src/collection.rs`) hard-cap a project at 1024
+    // collections ever created (`next_id` only increments, never reused on
+    // drop) — so any metric family labeled by namespace id can never exceed
+    // 1024 distinct values for the lifetime of a project, not just "bounded
+    // by a u16". This section exercises that cap for real on the one
+    // standalone-reachable, per-collection-labeled surface
+    // (`valori_collections`, which carries NO per-collection label at all —
+    // confirmed below it stays a single series even at the cap). The
+    // cluster-only `"collection" => namespace_id` labels on
+    // `valori_cluster_ann_*` (`cluster_server.rs`) are bounded by the exact
+    // same cap but aren't exercised here — doing so needs a running Raft
+    // cluster, which no test in this workspace stands up; see
+    // docs/OBSERVABILITY.md's cardinality section for the analytical bound.
+    {
+        let mut big_cfg = tiny_cfg();
+        big_cfg.max_records = 10;
+        big_cfg.max_nodes = 10;
+        big_cfg.max_edges = 10;
+        let engine2 = Engine::new(&big_cfg);
+        let shared2: SharedEngine = Arc::new(RwLock::new(engine2));
+        let router2 = build_router(shared2.clone(), None, None);
+
+        // Namespace 0 (implicit default) + 1023 explicit creates = 1024,
+        // exactly MAX_NAMESPACES/MAX_COLLECTIONS.
+        for i in 0..1023 {
+            let name = format!("budget-{i}");
+            let (status, body) = post_json(
+                &router2,
+                "/v1/namespaces",
+                serde_json::json!({"name": name, "dimension": 2, "metric": "squared_l2"}),
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "collection {i} of 1023 must succeed under the 1024 cap: {body}"
+            );
+        }
+        get(&router2, "/health").await; // refresh the gauge
+        let text = handle.render();
+        assert_eq!(
+            counter_value(&text, "valori_collections"),
+            1024.0,
+            "the project must be able to reach exactly the documented 1024-collection cap"
+        );
+
+        // The 1025th must be rejected — the cap is real and enforced today,
+        // not a theoretical ceiling metrics happen to respect.
+        let (status, body) = post_json(
+            &router2,
+            "/v1/namespaces",
+            serde_json::json!({"name": "one-too-many", "dimension": 2, "metric": "squared_l2"}),
+        )
+        .await;
+        assert_ne!(
+            status,
+            StatusCode::OK,
+            "a 1025th collection must be rejected, not silently allocated: {body}"
+        );
+
+        // Series-growth bound: `valori_collections` is a single gauge series
+        // regardless of how many collections exist — 1 series at 1024
+        // collections, same as at 1 collection.
+        let series_count = text
+            .lines()
+            .filter(|l| {
+                l.starts_with("valori_collections ") || l.starts_with("valori_collections{")
+            })
+            .count();
+        assert_eq!(
+            series_count, 1,
+            "valori_collections must remain exactly one series even at the 1024 cap \
+             (it carries no per-collection label)"
+        );
+    }
 }

@@ -73,9 +73,27 @@ fn histogram_sample_count(text: &str, name: &str) -> f64 {
     counter_value(text, &format!("{name}_count"))
 }
 
+/// Duplicated from `valori_node::telemetry::DURATION_BUCKETS` — `valori-storage`
+/// cannot depend on `valori-node` (wrong dependency direction), so this test
+/// installs the same bucket config `valori-node`'s real `init_telemetry()`
+/// applies, to prove these histograms render as real Prometheus histograms
+/// (bucketed, `histogram_quantile()`-compatible) once a consumer configures
+/// buckets — not the summary-only default `metrics-exporter-prometheus` 0.12
+/// falls back to otherwise. Keep in sync with the `valori-node` constant.
+const DURATION_BUCKETS: &[f64] = &[
+    0.0001, 0.0005, 0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0,
+    60.0,
+];
+
 #[test]
 fn wal_commit_fsync_and_replay_metrics_report_real_values() {
-    let recorder = PrometheusBuilder::new().build_recorder();
+    let recorder = PrometheusBuilder::new()
+        .set_buckets_for_metric(
+            metrics_exporter_prometheus::Matcher::Suffix("_duration_seconds".to_string()),
+            DURATION_BUCKETS,
+        )
+        .unwrap()
+        .build_recorder();
     let handle = recorder.handle();
     metrics::set_boxed_recorder(Box::new(recorder))
         .expect("this test is the only one in this binary that installs a recorder");
@@ -116,6 +134,24 @@ fn wal_commit_fsync_and_replay_metrics_report_real_values() {
         );
         assert_eq!(counter_value(&text, "valori_wal_fsync_failures_total"), 0.0);
         assert_eq!(counter_value(&text, "valori_wal_write_failures_total"), 0.0);
+
+        // Real rendered output: with buckets configured this must be a true
+        // Prometheus histogram (`_bucket{le=...}` series + `_sum`/`_count`),
+        // not the library's summary-only default (`quantile="0"/"1"`) —
+        // `histogram_quantile()` in PromQL requires the `_bucket` form.
+        assert!(
+            text.contains("# TYPE valori_event_commit_duration_seconds histogram"),
+            "with DURATION_BUCKETS configured, the duration metric must render as a \
+             histogram (bucketed), not a summary: {text}"
+        );
+        assert!(
+            text.contains(r#"valori_event_commit_duration_seconds_bucket{le="+Inf"}"#),
+            "a histogram-typed metric must always include the +Inf bucket"
+        );
+        assert!(
+            text.contains("valori_event_commit_duration_seconds_sum"),
+            "histogram output must include a _sum series"
+        );
     }
 
     // ── Scenario 2: explicit batching opt-in (flush_every = 4) ─────────────
