@@ -28,25 +28,100 @@ pub fn init_telemetry() {
     }
 
     // ── Event / WAL metrics ───────────────────────────────────────────────────
+    // Logical commit path (EventCommitter::commit_event_ns / commit_batch_ns).
     metrics::describe_counter!(
         "valori_events_committed_total",
-        "Total number of events committed to the event log"
+        "Total number of events committed to the event log (logical count — \
+         one per event, whether written via a single commit or as part of a \
+         batch). Does not by itself imply the event has been fsynced to \
+         disk; see valori_wal_fsync_total/VALORI_WAL_FLUSH_EVERY."
     );
     metrics::describe_histogram!(
         "valori_event_commit_duration_seconds",
-        "Time taken to commit a single event"
+        "Time to commit a single event via commit_event_ns (shadow apply, \
+         live apply, and the inline fsync when the write buffer is full). \
+         Batch commits (commit_batch_ns) are counted in \
+         valori_events_committed_total but not in this histogram — a batch \
+         always fsyncs immediately regardless of VALORI_WAL_FLUSH_EVERY and \
+         has a different latency shape."
+    );
+    // Physical WAL durability path (EventLogWriter). Distinct from the
+    // logical counter above: under VALORI_WAL_FLUSH_EVERY > 1, N committed
+    // events can share a single fsync.
+    metrics::describe_histogram!(
+        "valori_wal_fsync_duration_seconds",
+        "Wall-clock time of one physical fsync(2) of the live WAL segment. \
+         One sample per actual fsync syscall, not per committed event."
+    );
+    metrics::describe_counter!(
+        "valori_wal_fsync_total",
+        "Number of physical fsync(2) calls against the live WAL segment. \
+         Under the default VALORI_WAL_FLUSH_EVERY=1 this tracks \
+         valori_events_committed_total 1:1; under an operator's explicit \
+         batching opt-in it is lower, by design. Excludes fsyncs performed \
+         during log rotation."
+    );
+    metrics::describe_counter!(
+        "valori_wal_fsync_failures_total",
+        "Number of physical fsync(2) calls that returned an I/O error."
+    );
+    metrics::describe_counter!(
+        "valori_wal_write_failures_total",
+        "Number of WAL append failures on the write-before-fsync path \
+         (entry serialization or the write(2)/flush before fsync), distinct \
+         from an fsync failure proper."
     );
     metrics::describe_gauge!(
         "valori_snapshot_size_bytes",
-        "Size of the last written snapshot in bytes"
+        "Size in bytes of the most recently, successfully written snapshot \
+         — local disk (EventCommitter/Engine::save_snapshot) or object-store \
+         upload, whichever happened last. Never updated on a failed save, so \
+         it always reflects the last snapshot actually on disk/in the store."
     );
+    // Snapshot encode+write duration for the local-disk and object-store
+    // snapshot paths respectively. Already emitted before this phase
+    // (server.rs's object-store upload handlers); documented here so
+    // /metrics carries correct HELP/TYPE for them.
+    metrics::describe_histogram!(
+        "valori_snapshot_duration_seconds",
+        "Wall-clock time of a full snapshot operation (encode, upload, and \
+         prune where applicable) — the object-store snapshot-upload path."
+    );
+    // Proof/receipt endpoints. `generated` = freshly computed on this call
+    // (a BLAKE3 hash over current state, or over the event-log file);
+    // `served` = read back from the in-process ReceiptStore without
+    // recomputing anything. These are never the same request.
     metrics::describe_counter!(
         "valori_proofs_generated_total",
-        "Total number of cryptographic proof queries served"
+        "Number of proofs computed fresh on this request (state hash or \
+         event-log hash), labeled by kind. Does not include receipts read \
+         from the ReceiptStore — see valori_proofs_served_total."
+    );
+    metrics::describe_counter!(
+        "valori_proofs_served_total",
+        "Number of already-generated receipts returned from the in-process \
+         ReceiptStore (GET /v1/proof/receipt[/:id]), labeled by kind. Only \
+         incremented when a receipt was actually found and returned (never \
+         on a 404/forbidden response)."
     );
     metrics::describe_histogram!(
         "valori_replay_duration_seconds",
-        "Time spent replaying the WAL or event log on startup"
+        "Time spent replaying the event log on startup/recovery \
+         (recover_from_event_log — the canonical event-log path). Distinct \
+         from valori_wal_replay_duration_seconds, which covers the legacy \
+         WAL-only fallback; a given recovery uses exactly one of the two."
+    );
+    metrics::describe_counter!(
+        "valori_replay_failures_total",
+        "Number of event-log recovery attempts that failed (malformed log, \
+         chain break, or a rejected event during replay)."
+    );
+    metrics::describe_histogram!(
+        "valori_wal_replay_duration_seconds",
+        "Time spent replaying the legacy WAL-only fallback path \
+         (valori-state's replay_wal) — used only when a deployment has no \
+         event log configured. See valori_replay_duration_seconds for the \
+         canonical event-log path."
     );
 
     // ── Raft cluster gauges (Phase 2.10c; updated by the metrics watcher) ─────

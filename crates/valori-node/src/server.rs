@@ -3304,6 +3304,10 @@ async fn get_proof(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    // `get_proof()` just hashed the live state fresh — this is a generation,
+    // not a lookup of a stored value. See valori_proofs_served_total for the
+    // receipt-store retrieval case.
+    metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "state");
     Json(crate::api::StateProofResponse {
         final_state_hash: hex,
     })
@@ -3493,6 +3497,11 @@ async fn get_event_proof(
             committed_height,
         };
 
+        // Both hashes above were just computed fresh (state hash + a full
+        // read-and-hash of the event-log file) — a generation, same as
+        // get_proof. Not incremented on the "event log not configured"
+        // branch below, since nothing was generated there.
+        metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "event_log");
         Ok(Json(response))
     } else {
         Err(EngineError::InvalidInput(
@@ -3534,9 +3543,14 @@ async fn get_latest_receipt(
         )
     })?;
     match store.latest() {
-        Some(r) => Ok(Json(
-            serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
-        )),
+        Some(r) => {
+            // Read back from the in-process ReceiptStore, not recomputed —
+            // this is a retrieval, never counted as a generation.
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Ok(Json(
+                serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
+            ))
+        }
         None => Err((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "no receipt available yet"})),
@@ -3575,9 +3589,12 @@ async fn get_receipt_by_id(
         )
     })?;
     match store.get(&id) {
-        Some(r) => Ok(Json(
-            serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
-        )),
+        Some(r) => {
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Ok(Json(
+                serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
+            ))
+        }
         None => Err((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": format!("receipt '{}' not found", id)})),

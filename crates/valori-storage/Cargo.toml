@@ -31,6 +31,12 @@ utoipa = ["dep:utoipa"]
 
 [dev-dependencies]
 tempfile = "3.23.0"
+# Test-only: renders the `metrics` crate's output so tests can assert actual
+# recorded values, not just that a metric name appears in source. Same
+# version already used by valori-node's production dependency — no new
+# observability framework introduced, just the existing stack's own test
+# tooling.
+metrics-exporter-prometheus = "0.12"
 
 [lints]
 workspace = true

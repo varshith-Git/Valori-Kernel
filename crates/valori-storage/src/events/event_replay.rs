@@ -9,6 +9,7 @@ use crate::provider::{ListPrefix, StorageKey, StorageProvider};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
+use std::time::Instant;
 use thiserror::Error;
 use valori_core::ShardId;
 use valori_domain::ProjectId;
@@ -270,9 +271,21 @@ pub fn stream_events_from_provider(
 pub fn recover_from_event_log(
     log_path: impl AsRef<Path>,
 ) -> Result<(KernelState, EventJournal, u64)> {
+    // Times the canonical event-log recovery path specifically — distinct
+    // from `valori_wal_replay_duration_seconds` (valori-state's
+    // `bootstrap::replay_wal`), which covers the legacy WAL-only fallback.
+    // The two never both run for one recovery, but they measure different
+    // code paths and must not share a metric name.
+    let start = Instant::now();
     tracing::info!("Starting recovery from event log: {:?}", log_path.as_ref());
 
-    let events_with_ts = read_all_segments_with_timestamps(log_path, None)?;
+    let events_with_ts = match read_all_segments_with_timestamps(log_path, None) {
+        Ok(v) => v,
+        Err(e) => {
+            metrics::counter!("valori_replay_failures_total", 1u64);
+            return Err(e);
+        }
+    };
     let event_count = events_with_ts.len() as u64;
 
     tracing::info!("Loaded {} events across all segments", event_count);
@@ -286,13 +299,23 @@ pub fn recover_from_event_log(
         timestamps.push(ts);
     }
 
-    let state = replay_events(&events)?;
+    let state = match replay_events(&events) {
+        Ok(s) => s,
+        Err(e) => {
+            metrics::counter!("valori_replay_failures_total", 1u64);
+            return Err(e);
+        }
+    };
     let journal = EventJournal::from_committed_with_namespaces_and_timestamps(
         events.into_iter().map(|(_, e)| e).collect(),
         namespaces,
         timestamps,
     );
 
+    metrics::histogram!(
+        "valori_replay_duration_seconds",
+        start.elapsed().as_secs_f64()
+    );
     Ok((state, journal, event_count))
 }
 

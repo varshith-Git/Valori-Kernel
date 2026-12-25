@@ -458,9 +458,16 @@ fn test_update_prometheus_metrics_gauge_names_in_output() {
             text.contains("valori_edges_live"),
             "must expose valori_edges_live gauge"
         );
+        // Exact TYPE line, not a substring match: `valori_collections_total`
+        // also contains "valori_collections" as a prefix, so a bare
+        // `contains` check here previously passed even while the real gauge
+        // name had drifted to `valori_collections_total` (telemetry.rs's
+        // `describe_gauge!` never matched what engine.rs actually emitted).
         assert!(
-            text.contains("valori_collections"),
-            "must expose valori_collections gauge"
+            text.contains("# TYPE valori_collections gauge"),
+            "must expose a gauge named exactly `valori_collections` (not \
+             `valori_collections_total` or any other variant); output: {}",
+            &text[..text.len().min(800)]
         );
     }
     // If not installed: test still passes — the important thing is no panic.

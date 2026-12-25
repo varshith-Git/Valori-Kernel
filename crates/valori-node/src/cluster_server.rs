@@ -2905,6 +2905,7 @@ async fn state_proof(
     }
     let hash = state.sm.state_hash().await;
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "state");
     (
         StatusCode::OK,
         Json(serde_json::json!({ "final_state_hash": hex })),
@@ -2946,6 +2947,7 @@ async fn cluster_proof(State(state): State<DataPlaneState>) -> Response {
     let m = state.raft.metrics().borrow().clone();
     let hash = state.sm.state_hash().await;
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "state");
     (
         StatusCode::OK,
         Json(ClusterProofResponse {
@@ -2986,6 +2988,9 @@ async fn event_log_proof(
                     shard_id.0.to_string(),
                     serde_json::json!({ "event_log_hash": hex }),
                 );
+                // One generation per shard actually hashed — a partial
+                // failure on another shard must not inflate or hide this.
+                metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "event_log");
             }
             Err(e) => {
                 shards.insert(
@@ -7504,7 +7509,10 @@ async fn cluster_get_latest_receipt(
         return crate::error_codes::forbidden();
     }
     match store.latest() {
-        Some(r) => Json(serde_json::json!({"ok": true, "receipt": r})).into_response(),
+        Some(r) => {
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Json(serde_json::json!({"ok": true, "receipt": r})).into_response()
+        }
         None => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "no receipt available yet"})),
@@ -7522,7 +7530,10 @@ async fn cluster_get_receipt_by_id(
         return crate::error_codes::forbidden();
     }
     match store.get(&id) {
-        Some(r) => Json(serde_json::json!({"ok": true, "receipt": r})).into_response(),
+        Some(r) => {
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Json(serde_json::json!({"ok": true, "receipt": r})).into_response()
+        }
         None => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": format!("receipt '{}' not found", id)})),
