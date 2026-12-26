@@ -1058,6 +1058,25 @@ pub struct MemoryContradictResponse {
     pub log_index: Option<u64>,
 }
 
+// ── Phase 3 WP3.1: GET /ready ─────────────────────────────────────────────────
+
+/// Minimal, intentionally small response — never carries filesystem paths,
+/// credentials, cluster topology, customer identifiers, or any other
+/// diagnostic detail beyond "can this node serve traffic right now, and if
+/// not, which of a small closed set of reasons."
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ReadyResponse {
+    pub ready: bool,
+    /// `None` when `ready` is true. One of a closed set when false:
+    /// `"capacity_full"` (standalone, a kernel pool is at 100%),
+    /// `"catching_up"` (cluster, local apply has not yet reached the
+    /// startup-committed index), `"no_leader"` (cluster, no leader is
+    /// currently visible).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
+}
+
 // ── Phase API-3: Unified Additive Health DTO ─────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

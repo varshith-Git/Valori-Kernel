@@ -415,6 +415,7 @@ pub fn build_router_with_keys(
     // ── Public routes — no auth required ─────────────────────────────────────
     let public = Router::new()
         .route("/health", axum::routing::get(health_check))
+        .route("/ready", axum::routing::get(readiness_check))
         .route("/metrics", axum::routing::get(metrics_handler))
         .with_state(state.clone());
 
@@ -642,9 +643,10 @@ pub fn build_router_with_keys(
     // attachment above) and the axum-matched route template for every
     // handler. See `http_metrics.rs`'s module doc for label/latency
     // semantics.
-    router.layer(axum::middleware::from_fn(
+    router = router.layer(axum::middleware::from_fn(
         crate::http_metrics::http_metrics_middleware,
-    ))
+    ));
+    router
 }
 
 /// `GET /health` — structured health report for load balancers and operators.
@@ -719,6 +721,47 @@ pub(crate) async fn health_check(State(state): State<SharedEngine>) -> impl Into
     };
 
     (status_code, Json(resp))
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/ready",
+    operation_id = "get_ready",
+    tag = "meta",
+    summary = "Whether this node can serve traffic right now",
+    description = "Always unauthenticated, independent of Prometheus/Grafana/Alloy — same \
+                   rationale as /health. Distinct from /health: /health reports capacity \
+                   (never 503s standalone below 100% pool fill); /ready answers only \
+                   'should a load balancer send traffic here right now.' Standalone recovery \
+                   (WAL/snapshot/event-log replay) completes before the HTTP listener ever \
+                   binds, so there is no post-bind 'still starting up' window to report here \
+                   — capacity is the only dimension that applies.",
+    security(),
+    responses(
+        (status = 200, description = "Ready to serve", body = crate::api::ReadyResponse),
+        (status = 503, description = "A kernel pool is at 100% capacity", body = crate::api::ReadyResponse),
+    ),
+))]
+pub(crate) async fn readiness_check(State(state): State<SharedEngine>) -> impl IntoResponse {
+    let engine = state.read().await;
+    let full = engine.health().status == "full";
+    if full {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(crate::api::ReadyResponse {
+                ready: false,
+                reason: Some("capacity_full"),
+            }),
+        )
+    } else {
+        (
+            StatusCode::OK,
+            Json(crate::api::ReadyResponse {
+                ready: true,
+                reason: None,
+            }),
+        )
+    }
 }
 
 use crate::routes::version as version_handler;

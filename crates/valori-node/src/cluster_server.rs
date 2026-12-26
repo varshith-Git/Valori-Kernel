@@ -936,6 +936,7 @@ pub fn build_cluster_router_with_keys(
     // ── Public routes (no auth) ───────────────────────────────────────────────
     let public = Router::new()
         .route("/health", get(health))
+        .route("/ready", get(readiness_check))
         .route("/metrics", get(metrics))
         .with_state(state.clone());
 
@@ -1129,9 +1130,10 @@ pub fn build_cluster_router_with_keys(
     }
     // Phase 2 WP2.2: same shared middleware as the standalone router — see
     // `http_metrics.rs`'s module doc.
-    router.layer(axum::middleware::from_fn(
+    router = router.layer(axum::middleware::from_fn(
         crate::http_metrics::http_metrics_middleware,
-    ))
+    ));
+    router
 }
 
 async fn metrics() -> String {
@@ -1351,6 +1353,37 @@ async fn health(State(state): State<DataPlaneState>) -> Response {
     };
 
     (status_code, Json(resp)).into_response()
+}
+
+/// `GET /ready` — see `server::readiness_check`'s doc comment for the
+/// /health-vs-/ready distinction. Cluster-specific: reuses the existing
+/// startup `ReadinessGate` (has this node's local apply caught up to the
+/// committed index it knew at boot) AND the same "is a leader currently
+/// visible" condition /health already uses — a node can be individually
+/// caught up while the cluster as a whole has no leader (e.g. mid-election),
+/// in which case it is not yet safe to call "ready to serve."
+async fn readiness_check(State(state): State<DataPlaneState>) -> Response {
+    let no_leader = state.raft.metrics().borrow().current_leader.is_none();
+    let catching_up = state.readiness.check(&state.raft).is_err();
+
+    let (ready, reason) = if catching_up {
+        (false, Some("catching_up"))
+    } else if no_leader {
+        (false, Some("no_leader"))
+    } else {
+        (true, None)
+    };
+
+    let status_code = if ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        status_code,
+        Json(crate::api::ReadyResponse { ready, reason }),
+    )
+        .into_response()
 }
 
 // ── Shared Raft write helper ──────────────────────────────────────────────────

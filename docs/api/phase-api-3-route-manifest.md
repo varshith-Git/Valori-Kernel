@@ -8,11 +8,11 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 
 ## Totals
 
-- Routes discovered: **105**
-- Public SDK routes: **78**
-- Public routes with `#[utoipa::path]`: **78**
-- Standalone-registered: 97
-- Cluster-registered: 97
+- Routes discovered: **106**
+- Public SDK routes: **79**
+- Public routes with `#[utoipa::path]`: **79**
+- Standalone-registered: 98
+- Cluster-registered: 98
 
 ## By classification
 
@@ -21,7 +21,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `ADMIN` | 7 | no |
 | `DEPRECATED` | 14 | no |
 | `OPERATOR_INTERNAL` | 6 | no |
-| `PUBLIC_SDK` | 77 | yes |
+| `PUBLIC_SDK` | 78 | yes |
 | `PUBLIC_UNAUTH` | 1 | yes |
 
 ## Routes
@@ -40,6 +40,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `GET` | `/metrics` | `metrics_handler` | OPERATOR_INTERNAL | cluster, standalone | — |
 | `GET` | `/operations` | `get_operations` | DEPRECATED | cluster, standalone | — |
 | `GET` | `/operations/:id` | `get_operation_by_id` | DEPRECATED | cluster, standalone | — |
+| `GET` | `/ready` | `readiness_check` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/records` | `insert_record` | DEPRECATED | cluster, standalone | — |
 | `POST` | `/search` | `search` | DEPRECATED | cluster, standalone | — |
 | `GET` | `/timeline` | `get_timeline` | DEPRECATED | standalone | — |

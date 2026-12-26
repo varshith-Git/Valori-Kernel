@@ -3000,6 +3000,28 @@ components:
       - key
       - error
       type: object
+    ReadyResponse:
+      description: |-
+        Minimal, intentionally small response — never carries filesystem paths,
+        credentials, cluster topology, customer identifiers, or any other
+        diagnostic detail beyond "can this node serve traffic right now, and if
+        not, which of a small closed set of reasons."
+      properties:
+        ready:
+          type: boolean
+        reason:
+          description: |-
+            `None` when `ready` is true. One of a closed set when false:
+            `"capacity_full"` (standalone, a kernel pool is at 100%),
+            `"catching_up"` (cluster, local apply has not yet reached the
+            startup-committed index), `"no_leader"` (cluster, no leader is
+            currently visible).
+          type:
+          - string
+          - 'null'
+      required:
+      - ready
+      type: object
     Receipt:
       description: |-
         The unified proof of one completed Operation, as it crosses the wire.
@@ -4521,6 +4543,28 @@ paths:
           description: At least one kernel pool is at 100% capacity (standalone), or this node sees no elected leader (cluster). The body is the same HealthResponse; branch on `status`.
       security: []
       summary: Node health and capacity snapshot
+      tags:
+      - meta
+      x-sdk: true
+  /ready:
+    get:
+      description: 'Always unauthenticated, independent of Prometheus/Grafana/Alloy — same rationale as /health. Distinct from /health: /health reports capacity (never 503s standalone below 100% pool fill); /ready answers only ''should a load balancer send traffic here right now.'' Standalone recovery (WAL/snapshot/event-log replay) completes before the HTTP listener ever binds, so there is no post-bind ''still starting up'' window to report here — capacity is the only dimension that applies.'
+      operationId: get_ready
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+          description: Ready to serve
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+          description: A kernel pool is at 100% capacity
+      security: []
+      summary: Whether this node can serve traffic right now
       tags:
       - meta
       x-sdk: true

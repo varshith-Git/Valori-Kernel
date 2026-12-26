@@ -602,6 +602,7 @@ impl Modify for SecurityAddon {
     paths(
         // ── meta ────────────────────────────────────────────────────────────
         crate::server::health_check,
+        crate::server::readiness_check,
         crate::routes::version,
         crate::server::usage_handler,
         crate::server::shard_routing_handler,
