@@ -821,6 +821,14 @@ async fn cluster_auth_guard(
     Err(StatusCode::UNAUTHORIZED)
 }
 
+/// Phase 2 WP2.1: the private metrics listener's router — `/metrics` only,
+/// reusing the exact same (stateless) handler the public router used to
+/// carry. See `server::build_metrics_only_router`'s doc comment and
+/// `main.rs`/docs/OBSERVABILITY.md for when this is spawned.
+pub fn build_metrics_only_router() -> Router {
+    Router::new().route("/metrics", get(metrics))
+}
+
 /// The full router a cluster node serves: data plane + management plane.
 pub fn build_cluster_router(
     handle: &ClusterHandle,

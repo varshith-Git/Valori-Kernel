@@ -363,6 +363,20 @@ async fn deprecation_warning(req: Request<Body>, next: Next) -> Response {
     resp
 }
 
+/// Phase 2 WP2.1: the private metrics listener's router — `/metrics` only,
+/// reusing the exact same handler the public router used to carry (same
+/// gauge-refresh behavior, same rendered output). Spawned on a second
+/// listener (`VALORI_METRICS_BIND`) only when `VALORI_METRICS_ENABLED=1`;
+/// see `main.rs` and docs/OBSERVABILITY.md's "Private metrics listener"
+/// section. No auth middleware: this listener is meant to be reachable only
+/// from a private network/loopback in the first place, same posture `/metrics`
+/// already had on the public router.
+pub fn build_metrics_only_router(state: SharedEngine) -> Router {
+    Router::new()
+        .route("/metrics", axum::routing::get(metrics_handler))
+        .with_state(state)
+}
+
 pub fn build_router(
     state: SharedEngine,
     auth_token: Option<String>,

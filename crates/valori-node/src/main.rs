@@ -236,13 +236,25 @@ async fn main() {
 
     let key_store = Arc::new(KeyStore::new(cfg.keys_path.clone()));
     let receipt_store = Arc::new(valori_effect::ReceiptStore::new(256));
-    let app = build_router_with_keys(
+    let mut app = build_router_with_keys(
         shared_state.clone(),
         cfg.auth_token.clone(),
         cfg.cors_origin.clone(),
         key_store,
         receipt_store,
     );
+
+    // ── Phase 2 WP2.1: private metrics listener ─────────────────────────────
+    if cfg.metrics_enabled {
+        app = app.layer(axum::middleware::from_fn(
+            valori_node::private_metrics::block_public_metrics,
+        ));
+        valori_node::private_metrics::spawn_private_metrics_listener(
+            cfg.metrics_bind,
+            valori_node::server::build_metrics_only_router(shared_state.clone()),
+        )
+        .await;
+    }
 
     let addr = cfg.bind_addr;
     tracing::info!("Listening on {}", addr);
@@ -444,7 +456,20 @@ async fn run_cluster(cluster_cfg: valori_node::cluster::ClusterConfig) {
     });
     tracing::info!("Raft listening on {}", handle.raft_addr);
 
-    let app = build_cluster_router(&handle, handle.event_log_writer.clone());
+    let mut app = build_cluster_router(&handle, handle.event_log_writer.clone());
+
+    // ── Phase 2 WP2.1: private metrics listener (cluster mode) ──────────────
+    if node_cfg.metrics_enabled {
+        app = app.layer(axum::middleware::from_fn(
+            valori_node::private_metrics::block_public_metrics,
+        ));
+        valori_node::private_metrics::spawn_private_metrics_listener(
+            node_cfg.metrics_bind,
+            valori_node::cluster_server::build_metrics_only_router(),
+        )
+        .await;
+    }
+
     let addr = node_cfg.bind_addr;
     tracing::info!("HTTP API listening on {addr}");
 
