@@ -206,4 +206,32 @@ async fn http_request_metrics_report_real_values() {
             );
         }
     }
+
+    // ── WP2.8 cardinality: many distinct garbage paths must all collapse
+    // into the SAME single "unmatched" series, not one series each ─────────
+    {
+        for i in 0..50 {
+            let path = format!("/this/garbage/path/does/not/exist/{i}/arbitrary-id-{i}");
+            send(&router, Method::GET, &path).await;
+        }
+        let text = handle.render();
+        let unmatched_series = text
+            .lines()
+            .filter(|l| {
+                l.starts_with("valori_http_requests_total{") && l.contains(r#"route="unmatched""#)
+            })
+            .count();
+        assert_eq!(
+            unmatched_series, 1,
+            "50 distinct unmatched request paths must still produce exactly ONE \
+             route=\"unmatched\" series (per method/status_class combination), not 50 — \
+             the route label can never carry a literal request path"
+        );
+        for i in 0..50 {
+            assert!(
+                !text.contains(&format!("arbitrary-id-{i}")),
+                "no arbitrary request-path segment may ever appear in /metrics output"
+            );
+        }
+    }
 }
