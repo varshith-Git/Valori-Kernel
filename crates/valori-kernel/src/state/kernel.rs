@@ -327,12 +327,50 @@ impl KernelState {
     }
 
     /// Iterate over all live graph nodes belonging to `namespace_id`.
+    ///
+    /// **O(N_total_nodes)**, not O(N_ns) — filters the whole-graph iterator.
+    /// For a count only, use [`node_count_in_ns`](Self::node_count_in_ns)
+    /// instead, which walks the maintained per-namespace linked list
+    /// (`namespace_node_heads`) and is O(N_ns).
     pub fn iter_nodes_in_ns(
         &self,
         namespace_id: u16,
     ) -> impl Iterator<Item = &crate::graph::node::GraphNode> {
         self.iter_nodes()
             .filter(move |n| n.namespace_id == namespace_id)
+    }
+
+    /// Phase 3 (stats API): the number of live graph nodes in `namespace_id`,
+    /// in **O(N_ns)** — walks `namespace_node_heads[ns]` via each node's
+    /// `next_in_ns`, the same intrusive per-namespace linked list
+    /// `iter_records_in_ns` already uses for records (maintained by
+    /// `CreateNode`'s apply branch and unlinked by `_delete_node` /
+    /// `_unlink_node_from_ns`). Added specifically because
+    /// [`iter_nodes_in_ns`](Self::iter_nodes_in_ns) is O(N_total_nodes) —
+    /// too expensive to call on every stats request (the Phase 3 brief's
+    /// "do not traverse the entire graph to calculate statistics").
+    pub fn node_count_in_ns(&self, namespace_id: u16) -> usize {
+        let ns = namespace_id as usize;
+        if ns >= MAX_NAMESPACES {
+            return 0;
+        }
+        let mut count = 0usize;
+        let mut cursor = self.namespace_node_heads[ns];
+        while cursor != NS_LIST_NIL {
+            match self
+                .nodes
+                .nodes
+                .get(cursor as usize)
+                .and_then(|s| s.as_ref())
+            {
+                Some(node) => {
+                    count += 1;
+                    cursor = node.next_in_ns;
+                }
+                None => break,
+            }
+        }
+        count
     }
 
     /// Iterate over all live graph edges.
