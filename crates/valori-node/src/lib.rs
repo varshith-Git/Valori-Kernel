@@ -17,6 +17,7 @@ pub mod kernel_writer;
 pub mod server;
 pub mod shared;
 // embedder and chunking logic now live in the valori-ingest crate.
+pub mod http_metrics;
 pub mod metadata;
 pub mod persistence;
 pub mod private_metrics;

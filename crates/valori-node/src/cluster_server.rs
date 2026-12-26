@@ -1127,7 +1127,11 @@ pub fn build_cluster_router_with_keys(
     if let Some(cors) = make_cors_layer() {
         router = router.layer(cors);
     }
-    router
+    // Phase 2 WP2.2: same shared middleware as the standalone router — see
+    // `http_metrics.rs`'s module doc.
+    router.layer(axum::middleware::from_fn(
+        crate::http_metrics::http_metrics_middleware,
+    ))
 }
 
 async fn metrics() -> String {

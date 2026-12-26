@@ -258,6 +258,25 @@ pub fn init_telemetry() {
         "Number of cluster searches that fell back to exact brute-force because no ANN index was active (labels: collection)"
     );
 
+    // ── Phase 2 WP2.2: HTTP request instrumentation (http_metrics.rs) ──────────
+    metrics::describe_counter!(
+        "valori_http_requests_total",
+        "Total HTTP requests reaching the data-plane router (labels: method, route, \
+         status_class — route is the axum-matched route template, never a literal path). \
+         Excludes /metrics and /health, which are monitoring traffic, not database traffic."
+    );
+    metrics::describe_histogram!(
+        "valori_http_request_duration_seconds",
+        "Seconds from middleware entry to the handler producing a Response — response \
+         creation, not necessarily complete body delivery to the client (see http_metrics.rs). \
+         Same exclusions as valori_http_requests_total."
+    );
+    metrics::describe_gauge!(
+        "valori_http_requests_in_flight",
+        "Number of requests currently being handled by the data-plane router. \
+         Decremented via Drop, so a cancelled (client-disconnected) request cannot leak this gauge."
+    );
+
     // ── Liveness sentinel ─────────────────────────────────────────────────────
     // Ensure at least one gauge exists at startup before any request arrives.
     metrics::gauge!("valori_node_up", 1.0);

@@ -637,7 +637,14 @@ pub fn build_router_with_keys(
         tracing::info!("CORS enabled: origin = {:?}", cors_origin);
         router = router.layer(cors);
     }
-    router
+    // Phase 2 WP2.2: outermost, so it sees the final status of every
+    // response (including auth/authz failures and the error-code
+    // attachment above) and the axum-matched route template for every
+    // handler. See `http_metrics.rs`'s module doc for label/latency
+    // semantics.
+    router.layer(axum::middleware::from_fn(
+        crate::http_metrics::http_metrics_middleware,
+    ))
 }
 
 /// `GET /health` — structured health report for load balancers and operators.
