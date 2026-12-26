@@ -962,7 +962,9 @@ pub fn build_cluster_router_with_keys(
             "/v1/namespaces/:name/index",
             post(cluster_index_lifecycle_create).get(cluster_index_lifecycle_status),
         )
+        .route("/v1/namespaces/:name/stats", get(collection_stats_handler))
         .route("/v1/usage", get(usage))
+        .route("/v1/stats", get(node_stats_handler))
         .route("/v1/proof/state", get(state_proof))
         .route("/v1/proof/event-log", get(event_log_proof))
         .route("/v1/cluster/proof", get(cluster_proof))
@@ -1362,28 +1364,31 @@ async fn health(State(state): State<DataPlaneState>) -> Response {
 /// visible" condition /health already uses — a node can be individually
 /// caught up while the cluster as a whole has no leader (e.g. mid-election),
 /// in which case it is not yet safe to call "ready to serve."
-async fn readiness_check(State(state): State<DataPlaneState>) -> Response {
+/// Shared by `readiness_check` and `StatsOps::node_stats` (WP3.6: "Prometheus
+/// and JSON statistics should consume shared underlying measurements") so
+/// the readiness decision is computed in exactly one place.
+fn compute_readiness(state: &DataPlaneState) -> crate::api::ReadyResponse {
     let no_leader = state.raft.metrics().borrow().current_leader.is_none();
     let catching_up = state.readiness.check(&state.raft).is_err();
 
     let (ready, reason) = if catching_up {
-        (false, Some("catching_up"))
+        (false, Some("catching_up".to_string()))
     } else if no_leader {
-        (false, Some("no_leader"))
+        (false, Some("no_leader".to_string()))
     } else {
         (true, None)
     };
+    crate::api::ReadyResponse { ready, reason }
+}
 
-    let status_code = if ready {
+async fn readiness_check(State(state): State<DataPlaneState>) -> Response {
+    let resp = compute_readiness(&state);
+    let status_code = if resp.ready {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    (
-        status_code,
-        Json(crate::api::ReadyResponse { ready, reason }),
-    )
-        .into_response()
+    (status_code, Json(resp)).into_response()
 }
 
 // ── Shared Raft write helper ──────────────────────────────────────────────────
@@ -4059,6 +4064,117 @@ async fn cluster_index_lifecycle_status(
     Path(name): Path<String>,
 ) -> Response {
     crate::routes::index_lifecycle::get_index_status(&state, &name).await
+}
+
+// ── Phase 3: statistics API ──────────────────────────────────────────────────
+//
+// Collection-scoped reads go through `state.sm` (shard 0) directly, the same
+// shortcut `IndexOps`/`snapshot_records_for_build` above already take — see
+// `shard_for`'s own doc comment: shard-routing is wired for a deliberately
+// narrow set of endpoints in this codebase, not universally. A namespace
+// whose data actually lives on a non-zero shard gets inaccurate collection
+// stats today for exactly the same pre-existing reason index-lifecycle
+// reads do; not a new gap this phase introduces, and not fixed here (out of
+// proportion to a stats-API phase). Node-wide stats below sum across every
+// shard correctly, following `usage()`'s own established pattern.
+#[async_trait::async_trait]
+impl crate::routes::stats::StatsOps for DataPlaneState {
+    async fn resolve_collection(&self, name: &str) -> Option<u16> {
+        self.sm.resolve_namespace(Some(name)).await
+    }
+
+    async fn collection_stats(
+        &self,
+        namespace_id: u16,
+    ) -> crate::routes::stats::CollectionStatsData {
+        let (records, graph_nodes) = self
+            .sm
+            .with_state(|s| {
+                (
+                    s.iter_records_in_ns(namespace_id).count(),
+                    s.node_count_in_ns(namespace_id),
+                )
+            })
+            .await;
+        let config = self.sm.namespace_config(namespace_id).await;
+        let desired_index = self.sm.namespace_desired_index(namespace_id).await;
+        let index_state =
+            crate::routes::index_lifecycle::IndexOps::get_index_state(self, namespace_id).await;
+        crate::routes::stats::CollectionStatsData {
+            namespace_id,
+            records,
+            dimension: config.map(|c| c.dim),
+            metric: config.map(|c| c.metric.as_str().to_string()),
+            graph_nodes,
+            index_type: desired_index.map(|k| k.as_str().to_string()),
+            index_ready: index_state.active_generation.is_some(),
+        }
+    }
+
+    async fn node_stats(&self) -> crate::routes::stats::NodeStatsData {
+        let mut records: u64 = 0;
+        let mut graph_nodes: u64 = 0;
+        let mut graph_edges: u64 = 0;
+        for shard in self.shards.values() {
+            let (r, n, e) = shard
+                .state_machine
+                .with_state(|s| {
+                    (
+                        s.record_count() as u64,
+                        s.node_count() as u64,
+                        s.edge_count() as u64,
+                    )
+                })
+                .await;
+            records += r;
+            graph_nodes += n;
+            graph_edges += e;
+        }
+        let collections = self.sm.list_namespaces().await.len();
+        let mut event_log_bytes: u64 = 0;
+        for path in self.shard_event_log_paths.values() {
+            event_log_bytes += sum_log_and_archives(path.clone());
+        }
+        crate::routes::stats::NodeStatsData {
+            mode: "cluster",
+            collections,
+            records: records as usize,
+            graph_nodes: graph_nodes as usize,
+            graph_edges: graph_edges as usize,
+            event_log_bytes,
+            // Cluster-mode snapshots are Raft's own log-compaction
+            // mechanism, not a single stat-able file — same documented
+            // scope limit as the existing cluster usage() handler.
+            snapshot_bytes: 0,
+            ready: compute_readiness(self),
+            replication: Some(serde_json::json!({
+                "leader": self.raft.metrics().borrow().current_leader,
+                "role": format!("{:?}", self.raft.metrics().borrow().state),
+                "term": self.raft.metrics().borrow().current_term,
+            })),
+        }
+    }
+}
+
+async fn collection_stats_handler(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    Path(name): Path<String>,
+) -> Response {
+    match crate::routes::stats::collection_stats(&state, &ctx, &name).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
+    }
+}
+
+async fn node_stats_handler(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    match crate::routes::stats::node_stats(&state, &ctx).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
+    }
 }
 
 // ── C4.2 & C4.3: Cluster memory domain implementation ────────────────────────

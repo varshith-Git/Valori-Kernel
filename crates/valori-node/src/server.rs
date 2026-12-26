@@ -464,6 +464,7 @@ pub fn build_router_with_keys(
         .route("/v1/memory/meta/set", post(meta_set))
         .route("/v1/memory/meta/get", axum::routing::get(meta_get))
         .route("/v1/usage", axum::routing::get(usage_handler))
+        .route("/v1/stats", axum::routing::get(node_stats_handler))
         .route("/v1/proof/state", axum::routing::get(get_proof))
         .route("/v1/proof/event-log", axum::routing::get(get_event_proof))
         .route("/v1/proof/receipt", axum::routing::get(get_latest_receipt))
@@ -498,6 +499,10 @@ pub fn build_router_with_keys(
         .route(
             "/v1/namespaces/:name/index",
             post(index_lifecycle_create_handler).get(index_lifecycle_status_handler),
+        )
+        .route(
+            "/v1/namespaces/:name/stats",
+            axum::routing::get(collection_stats_handler),
         )
         .route(
             "/v1/storage/snapshots",
@@ -750,7 +755,7 @@ pub(crate) async fn readiness_check(State(state): State<SharedEngine>) -> impl I
             StatusCode::SERVICE_UNAVAILABLE,
             Json(crate::api::ReadyResponse {
                 ready: false,
-                reason: Some("capacity_full"),
+                reason: Some("capacity_full".to_string()),
             }),
         )
     } else {
@@ -4418,6 +4423,123 @@ impl crate::routes::index_lifecycle::IndexOps for SharedEngine {
 
     fn supports_ann_builds(&self) -> bool {
         true
+    }
+}
+
+// ── Phase 3: statistics API ──────────────────────────────────────────────────
+
+#[async_trait::async_trait]
+impl crate::routes::stats::StatsOps for SharedEngine {
+    async fn resolve_collection(&self, name: &str) -> Option<u16> {
+        self.read().await.namespaces.resolve(Some(name))
+    }
+
+    async fn collection_stats(
+        &self,
+        namespace_id: u16,
+    ) -> crate::routes::stats::CollectionStatsData {
+        let engine = self.read().await;
+        let records = engine.state.iter_records_in_ns(namespace_id).count();
+        let graph_nodes = engine.state.node_count_in_ns(namespace_id);
+        let config = engine.namespaces.config(namespace_id);
+        let index_state = engine.index_state(namespace_id);
+        crate::routes::stats::CollectionStatsData {
+            namespace_id,
+            records,
+            dimension: config.map(|c| c.dim),
+            metric: config.map(|c| c.metric.as_str().to_string()),
+            graph_nodes,
+            index_type: index_state.desired.map(|spec| spec.index_type).or_else(|| {
+                engine
+                    .namespaces
+                    .index_kind
+                    .get(&namespace_id)
+                    .map(|k| k.as_str().to_string())
+            }),
+            index_ready: index_state.active_generation.is_some(),
+        }
+    }
+
+    async fn node_stats(&self) -> crate::routes::stats::NodeStatsData {
+        let engine = self.read().await;
+        let (event_log_bytes, snapshot_bytes) = storage_bytes_standalone(&engine);
+        let full = engine.health().status == "full";
+        crate::routes::stats::NodeStatsData {
+            mode: "standalone",
+            collections: engine.namespaces.len(),
+            records: engine.record_count(),
+            graph_nodes: engine.node_count(),
+            graph_edges: engine.edge_count(),
+            event_log_bytes,
+            snapshot_bytes,
+            ready: crate::api::ReadyResponse {
+                ready: !full,
+                reason: if full {
+                    Some("capacity_full".to_string())
+                } else {
+                    None
+                },
+            },
+            replication: None,
+        }
+    }
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/v1/namespaces/{name}/stats",
+    operation_id = "get_collection_stats",
+    tag = "collections",
+    summary = "One collection's statistics",
+    description = "records/graph.nodes are O(this collection's own size), never a \
+                   whole-database scan. graph.edges, created_at, and updated_at are \
+                   `null` — not available without either an expensive whole-graph scan \
+                   (edges) or a field this data model doesn't carry yet (timestamps). \
+                   See docs/OBSERVABILITY.md's statistics section.",
+    params(("name" = String, Path, description = "Collection name")),
+    security(("BearerAuth" = [])),
+    responses(
+        (status = 200, description = "Collection statistics", body = crate::api::CollectionStatsResponse),
+        (status = 403, description = "Caller's key cannot reach this collection", body = ApiError),
+        (status = 404, description = "No such collection", body = ApiError),
+    ),
+))]
+pub(crate) async fn collection_stats_handler(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    use axum::response::IntoResponse;
+    match crate::routes::stats::collection_stats(&state, &ctx, &name).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
+    }
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/v1/stats",
+    operation_id = "get_node_stats",
+    tag = "meta",
+    summary = "Node-wide statistics (project-wide / operator scope only)",
+    description = "A collection-scoped key is rejected (403) regardless of its scope \
+                   tier — this endpoint, unlike the legacy /v1/usage, enforces \
+                   `authorize_project_wide()`. Reuses the same measurements /health and \
+                   /v1/usage already compute (no duplicated accounting).",
+    security(("BearerAuth" = [])),
+    responses(
+        (status = 200, description = "Node-wide statistics", body = crate::api::NodeStatsResponse),
+        (status = 403, description = "Caller's key is collection-scoped", body = ApiError),
+    ),
+))]
+pub(crate) async fn node_stats_handler(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    use axum::response::IntoResponse;
+    match crate::routes::stats::node_stats(&state, &ctx).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
     }
 }
 

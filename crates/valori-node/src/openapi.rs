@@ -605,6 +605,8 @@ impl Modify for SecurityAddon {
         crate::server::readiness_check,
         crate::routes::version,
         crate::server::usage_handler,
+        crate::server::node_stats_handler,
+        crate::server::collection_stats_handler,
         crate::server::shard_routing_handler,
         crate::server::models_health,
         // ── collections ─────────────────────────────────────────────────────
