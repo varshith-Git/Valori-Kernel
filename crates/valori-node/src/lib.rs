@@ -17,12 +17,16 @@ pub mod kernel_writer;
 pub mod server;
 pub mod shared;
 // embedder and chunking logic now live in the valori-ingest crate.
+pub mod graph_metrics;
 pub mod http_metrics;
+pub mod index_metrics;
+pub mod lock_metrics;
 pub mod metadata;
 pub mod persistence;
 pub mod private_metrics;
 pub mod process_metrics;
 pub mod telemetry;
+pub mod vector_metrics;
 // Storage layer now lives in valori-storage; re-export here so all existing
 // `crate::wal_writer::*`, `crate::events::*`, etc. imports still compile.
 pub use valori_storage::events;

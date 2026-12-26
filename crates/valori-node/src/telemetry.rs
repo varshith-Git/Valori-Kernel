@@ -23,16 +23,45 @@ pub const DURATION_BUCKETS: &[f64] = &[
     60.0,
 ];
 
-/// Apply [`DURATION_BUCKETS`] to every `_duration_seconds` metric. Shared
-/// between `init_telemetry()` and tests so a test verifies the exact
-/// production bucket configuration, not a re-typed copy of it.
+/// Bucket boundaries for COUNT-shaped histograms (items/records/nodes, never
+/// seconds) — Phase 2 WP2.7: "duration and count distributions must use
+/// different appropriate bucket configurations." Spans 1 to 5000 — 5000 is
+/// `MAX_SEARCH_K`/`MAX_SEARCH_K`-equivalent elsewhere (`server.rs`'s hard
+/// ceiling on a single search's `k`), the largest count any of these metrics
+/// can legitimately report today.
+pub const COUNT_BUCKETS: &[f64] = &[
+    1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0,
+];
+
+/// Every metric name this bucket ladder applies to. Listed explicitly
+/// (`Matcher::Full`, not a suffix/prefix rule) because these names don't
+/// share a naming convention the way every duration metric ends in
+/// `_duration_seconds` — `valori_graph_traversal_nodes`/`_edges` predate
+/// this phase and were never going to be renamed just to fit a suffix rule.
+pub const COUNT_METRIC_NAMES: &[&str] = &[
+    "valori_vector_batch_size",
+    "valori_vector_search_result_count",
+    "valori_graph_traversal_nodes",
+    "valori_graph_traversal_edges",
+];
+
+/// Apply [`DURATION_BUCKETS`] to every `_duration_seconds` metric and
+/// [`COUNT_BUCKETS`] to every name in [`COUNT_METRIC_NAMES`]. Shared between
+/// `init_telemetry()` and tests so a test verifies the exact production
+/// bucket configuration, not a re-typed copy of it.
 pub fn configure_histogram_buckets(builder: PrometheusBuilder) -> PrometheusBuilder {
-    builder
+    let mut builder = builder
         .set_buckets_for_metric(
             Matcher::Suffix("_duration_seconds".to_string()),
             DURATION_BUCKETS,
         )
-        .expect("DURATION_BUCKETS is a non-empty, valid static bucket list")
+        .expect("DURATION_BUCKETS is a non-empty, valid static bucket list");
+    for name in COUNT_METRIC_NAMES {
+        builder = builder
+            .set_buckets_for_metric(Matcher::Full(name.to_string()), COUNT_BUCKETS)
+            .expect("COUNT_BUCKETS is a non-empty, valid static bucket list");
+    }
+    builder
 }
 
 /// Initialize telemetry (logs + metrics)
@@ -275,6 +304,82 @@ pub fn init_telemetry() {
         "valori_http_requests_in_flight",
         "Number of requests currently being handled by the data-plane router. \
          Decremented via Drop, so a cancelled (client-disconnected) request cannot leak this gauge."
+    );
+
+    // ── Phase 2 WP2.3: vector engine operation instrumentation (vector_metrics.rs) ──
+    metrics::describe_counter!(
+        "valori_vector_operations_total",
+        "Vector-operation attempts reaching an HTTP handler (labels: operation ∈ \
+         {insert, batch_insert, search, update, delete}, outcome ∈ {success, error}). \
+         One per attempt, whether or not it mutated anything — see \
+         valori_vector_inserted_records_total/valori_vector_deleted_records_total for \
+         actual mutation counts."
+    );
+    metrics::describe_histogram!(
+        "valori_vector_operation_duration_seconds",
+        "Seconds per vector-operation attempt (labels: operation). One sample per attempt \
+         regardless of outcome."
+    );
+    metrics::describe_counter!(
+        "valori_vector_inserted_records_total",
+        "Records actually inserted (unlabeled). A successful batch insert of N adds N here \
+         and 1 to valori_vector_operations_total. An idempotent replay of an already-applied \
+         request_id does not add here (no new record was inserted), even though the HTTP \
+         request itself still succeeds."
+    );
+    metrics::describe_counter!(
+        "valori_vector_deleted_records_total",
+        "Records actually (soft- or hard-) deleted (unlabeled)."
+    );
+    metrics::describe_histogram!(
+        "valori_vector_batch_size",
+        "Number of records in a batch-insert call (unlabeled). One observation per \
+         batch-insert call, value = batch size."
+    );
+    metrics::describe_histogram!(
+        "valori_vector_search_result_count",
+        "Number of hits returned by a search call (unlabeled). One observation per \
+         successful search."
+    );
+
+    // ── Phase 2 WP2.4: graph engine operation instrumentation (graph_metrics.rs) ──
+    metrics::describe_counter!(
+        "valori_graph_operations_total",
+        "Graph-operation attempts reaching the shared routes/graph.rs handlers (labels: \
+         operation ∈ {node_create, edge_create, node_delete, traversal}, outcome ∈ \
+         {success, error}). One instrumentation point covers both standalone and cluster, \
+         since these handlers are already shared between both routers."
+    );
+    metrics::describe_histogram!(
+        "valori_graph_operation_duration_seconds",
+        "Seconds per graph-operation attempt (labels: operation)."
+    );
+
+    // ── Phase 2 WP2.5: index lifecycle instrumentation (index_metrics.rs) ──────
+    metrics::describe_counter!(
+        "valori_index_builds_total",
+        "Index create/drop requests reaching the shared routes/index_lifecycle.rs handler \
+         (labels: operation ∈ {create, drop}, outcome ∈ {success, error}). On the cluster \
+         path this covers the request that STARTS or STOPS an async build, not the build's \
+         own progress — see valori_cluster_ann_build_started_total/_completed_total/ \
+         _failed_total for that. On the standalone path, start_build runs synchronously, so \
+         this IS the real build outcome there."
+    );
+    metrics::describe_histogram!(
+        "valori_index_build_duration_seconds",
+        "Seconds for the create/drop HTTP request itself (labels: operation) — see the \
+         valori_index_builds_total description above for the standalone-vs-cluster \
+         distinction."
+    );
+
+    // ── Phase 2 WP2.6: lock contention monitoring (lock_metrics.rs) ────────────
+    metrics::describe_histogram!(
+        "valori_lock_wait_duration_seconds",
+        "Seconds spent BLOCKED waiting to acquire a lock, for a small static allowlist of \
+         lock categories (label: lock — today, only \"engine\", the standalone SharedEngine). \
+         Does NOT cover how long the lock is then held — see lock_metrics.rs's module doc for \
+         why that's deferred. Cluster mode is out of scope: cluster writes go through Raft \
+         consensus, not an in-process lock this model fits."
     );
 
     // ── Liveness sentinel ─────────────────────────────────────────────────────

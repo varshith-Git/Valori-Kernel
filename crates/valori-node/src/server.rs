@@ -914,7 +914,8 @@ async fn update_record_metadata(
     Query(q): Query<crate::routes::graph::CollectionQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<crate::api::UpdateMetadataResponse>, Response> {
-    let mut engine = state.write().await;
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("update");
+    let mut engine = crate::lock_metrics::timed_write(&state, "engine").await;
     let ns = engine
         .resolve_collection(q.collection.as_deref())
         .map_err(|e| e.into_response())?;
@@ -943,6 +944,7 @@ async fn update_record_metadata(
             )
                 .into_response()
         })?;
+    vop.mark_success();
     Ok(Json(crate::api::UpdateMetadataResponse { ok: true, id }))
 }
 
@@ -1536,6 +1538,7 @@ pub(crate) async fn insert_record(
     axum::Extension(idempotency): axum::Extension<Arc<tokio::sync::Mutex<()>>>,
     Json(payload): Json<InsertRecordRequest>,
 ) -> Result<Json<InsertRecordResponse>, EngineError> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("insert");
     ctx.authorize_collection_opt(payload.collection.as_deref())
         .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     use crate::runner::run_graph_inline;
@@ -1596,6 +1599,11 @@ pub(crate) async fn insert_record(
             sequence,
             timestamp,
         );
+        // Idempotent replay: the request succeeded, but no new record was
+        // inserted — mark success without incrementing the mutation
+        // counter (WP2.3: "idempotent retries do not inflate mutation
+        // counters").
+        vop.mark_success();
         return Ok(Json(InsertRecordResponse {
             id: existing_id,
             log_index: None,
@@ -1730,6 +1738,9 @@ pub(crate) async fn insert_record(
         state.write().await.dedup_record(rid.0, record_id);
     }
 
+    vop.mark_success();
+    metrics::counter!("valori_vector_inserted_records_total", 1u64);
+
     Ok(Json(InsertRecordResponse {
         id: record_id,
         log_index: None,
@@ -1759,10 +1770,11 @@ async fn batch_insert(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<BatchInsertRequest>,
 ) -> Result<Json<BatchInsertResponse>, EngineError> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("batch_insert");
     use valori_kernel::snapshot::blake3::hash_state_blake3;
     ctx.authorize_collection_opt(payload.collection.as_deref())
         .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
-    let mut engine = state.write().await;
+    let mut engine = crate::lock_metrics::timed_write(&state, "engine").await;
     let ns = engine.resolve_collection(payload.collection.as_deref())?;
     let state_before: String = hash_state_blake3(&engine.state)
         .iter()
@@ -1833,6 +1845,9 @@ async fn batch_insert(
             state_after,
         );
     }
+    vop.mark_success();
+    metrics::counter!("valori_vector_inserted_records_total", ids.len() as u64);
+    metrics::histogram!("valori_vector_batch_size", ids.len() as f64);
     Ok(Json(BatchInsertResponse { ids }))
 }
 
@@ -1867,6 +1882,7 @@ pub(crate) async fn search(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<SearchRequest>,
 ) -> Result<Json<SearchResponse>, EngineError> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("search");
     use valori_kernel::snapshot::blake3::hash_state_blake3;
 
     if payload.k == 0 || payload.k > MAX_SEARCH_K {
@@ -1879,9 +1895,17 @@ pub(crate) async fn search(
         .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
 
     if payload.as_of.is_some() || payload.as_of_log_index.is_some() {
-        return search_as_of(state, payload).await;
+        let result = search_as_of(state, payload).await;
+        if let Ok(Json(ref resp)) = result {
+            vop.mark_success();
+            metrics::histogram!(
+                "valori_vector_search_result_count",
+                resp.results.len() as f64
+            );
+        }
+        return result;
     }
-    let engine = state.read().await;
+    let engine = crate::lock_metrics::timed_read(&state, "engine").await;
     let state_hash: String = hash_state_blake3(&engine.state)
         .iter()
         .map(|b| format!("{:02x}", b))
@@ -1976,6 +2000,8 @@ pub(crate) async fn search(
                 state_hash.clone(),
             );
         }
+        vop.mark_success();
+        metrics::histogram!("valori_vector_search_result_count", final_hits.len() as f64);
         return Ok(Json(SearchResponse::simple(final_hits)));
     }
 
@@ -2052,6 +2078,8 @@ pub(crate) async fn search(
             state_hash,
         );
     }
+    vop.mark_success();
+    metrics::histogram!("valori_vector_search_result_count", results.len() as f64);
     Ok(Json(SearchResponse::simple(results)))
 }
 

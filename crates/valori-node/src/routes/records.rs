@@ -62,8 +62,13 @@ pub async fn delete_record<O: RecordOps>(
     req: DeleteRecordRequest,
     soft: bool,
 ) -> Result<Json<DeleteRecordResponse>, Response> {
+    // Phase 2 WP2.3: a single instrumentation point, shared by both
+    // standalone and cluster (this function itself already is).
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("delete");
     let ns = resolve(ops, ctx, req.collection.as_deref()).await?;
     let d = ops.delete(ns, req.id, soft).await?;
+    vop.mark_success();
+    metrics::counter!("valori_vector_deleted_records_total", 1u64);
     {
         use valori_planner::operation::{OperationInputs, OperationKind};
         let inputs = OperationInputs::Delete {

@@ -1459,6 +1459,7 @@ async fn insert_record(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<InsertRequest>,
 ) -> Response {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("insert");
     if ctx
         .authorize_collection_opt(req.collection.as_deref())
         .is_err()
@@ -1556,6 +1557,13 @@ async fn insert_record(
         sequence,
         timestamp,
     );
+    vop.mark_success();
+    if !resp.deduplicated {
+        // Idempotent replay (deduplicated by the Raft state machine's
+        // request_id table) must not inflate the mutation counter — see
+        // vector_metrics.rs's module doc.
+        metrics::counter!("valori_vector_inserted_records_total", 1u64);
+    }
     (
         StatusCode::OK,
         Json(InsertResponse {
@@ -1770,6 +1778,7 @@ async fn search(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<SearchRequest>,
 ) -> Response {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("search");
     // WP3 §3: as_of/as_of_log_index (point-in-time search) has no cluster
     // equivalent — reject explicitly rather than silently searching current
     // state and letting the caller believe they got a historical answer.
@@ -2072,6 +2081,8 @@ async fn search(
         );
     }
 
+    vop.mark_success();
+    metrics::histogram!("valori_vector_search_result_count", results.len() as f64);
     (
         StatusCode::OK,
         Json(serde_json::json!({ "results": results })),
@@ -2654,6 +2665,7 @@ async fn update_record_metadata(
     Query(q): Query<crate::routes::graph::CollectionQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Response> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("update");
     ctx.authorize_collection_opt(q.collection.as_deref())
         .map_err(|_| crate::error_codes::forbidden())?;
     let ns = match state.sm.resolve_namespace(q.collection.as_deref()).await {
@@ -2697,6 +2709,7 @@ async fn update_record_metadata(
         },
     )
     .await?;
+    vop.mark_success();
     Ok(Json(serde_json::json!({ "ok": true, "id": id })))
 }
 
@@ -2741,6 +2754,7 @@ async fn batch_insert(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<BatchInsertRequest>,
 ) -> Response {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("batch_insert");
     if ctx
         .authorize_collection_opt(req.collection.as_deref())
         .is_err()
@@ -2858,6 +2872,9 @@ async fn batch_insert(
             state_after,
         );
     }
+    vop.mark_success();
+    metrics::counter!("valori_vector_inserted_records_total", ids.len() as u64);
+    metrics::histogram!("valori_vector_batch_size", ids.len() as f64);
     (StatusCode::OK, Json(serde_json::json!({ "ids": ids }))).into_response()
 }
 

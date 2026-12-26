@@ -55,6 +55,11 @@ pub async fn create_or_change_index<O: IndexOps>(
     name: &str,
     payload: IndexBuildRequest,
 ) -> Response {
+    let mut iop = crate::index_metrics::IndexOpGuard::new(if payload.index_type.is_none() {
+        "drop"
+    } else {
+        "create"
+    });
     let ns_id = match ops.resolve(name).await {
         Some(id) => id,
         None => {
@@ -75,6 +80,7 @@ pub async fn create_or_change_index<O: IndexOps>(
         }
         return match ops.drop_index(ns_id).await {
             Ok(()) => {
+                iop.mark_success();
                 let state = ops.get_index_state(ns_id).await;
                 let resp = IndexStatusResponse::from_state(name, &state);
                 (StatusCode::OK, Json(resp)).into_response()
@@ -117,6 +123,7 @@ pub async fn create_or_change_index<O: IndexOps>(
 
     match ops.start_build(ns_id, spec).await {
         Ok(_gen) => {
+            iop.mark_success();
             let state = ops.get_index_state(ns_id).await;
             let resp = IndexStatusResponse::from_state(name, &state);
             (StatusCode::ACCEPTED, Json(resp)).into_response()
