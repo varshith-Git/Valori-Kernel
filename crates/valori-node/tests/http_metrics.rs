@@ -8,6 +8,7 @@
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use metrics_exporter_prometheus::PrometheusBuilder;
+use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tower::ServiceExt;
@@ -233,5 +234,103 @@ async fn http_request_metrics_report_real_values() {
                 "no arbitrary request-path segment may ever appear in /metrics output"
             );
         }
+    }
+
+    // ── WP2.10: authentication and authorization failures are captured too
+    // (both collapse into status_class="4xx", same as any other 4xx — this
+    // is the brief's own bounded-label design, not a gap) ─────────────────
+    {
+        let auth_engine = Engine::new(&tiny_cfg());
+        let auth_shared: SharedEngine = Arc::new(RwLock::new(auth_engine));
+        let auth_router = valori_node::server::build_router_with_keys(
+            auth_shared,
+            Some("admin-token-for-this-test-only".to_string()),
+            None,
+            Arc::new(valori_node::api_keys::KeyStore::new(None)),
+            Arc::new(valori_effect::ReceiptStore::new(64)),
+        );
+
+        let before = counter_value(
+            &handle.render(),
+            r#"valori_http_requests_total{method="GET",route="/v1/namespaces",status_class="4xx"}"#,
+        );
+        // No bearer token at all — an authentication failure.
+        let resp = auth_router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri("/v1/namespaces")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            counter_value(
+                &handle.render(),
+                r#"valori_http_requests_total{method="GET",route="/v1/namespaces",status_class="4xx"}"#
+            ) - before,
+            1.0,
+            "an authentication failure (401) must still be counted, under status_class=\"4xx\""
+        );
+
+        // A valid admin token mints a real read-only key; that key is then
+        // used for a WRITE — a genuine authorization (403) failure, not an
+        // authentication one.
+        let mint_resp = auth_router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/keys")
+                    .header("authorization", "Bearer admin-token-for-this-test-only")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"scope": "read_only", "collections": []}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mint_resp.status(), StatusCode::CREATED);
+        let mint_bytes = axum::body::to_bytes(mint_resp.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        let mint_json: Value = serde_json::from_slice(&mint_bytes).unwrap();
+        let read_only_token = mint_json["token"].as_str().unwrap().to_string();
+
+        let before = counter_value(
+            &handle.render(),
+            r#"valori_http_requests_total{method="POST",route="/v1/records",status_class="4xx"}"#,
+        );
+        let resp = auth_router
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v1/records")
+                    .header("authorization", format!("Bearer {read_only_token}"))
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({"values": [1.0f32, 0.0, 0.0, 0.0]}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::FORBIDDEN,
+            "a read_only key attempting a write must be a real 403, not a 401"
+        );
+        assert_eq!(
+            counter_value(
+                &handle.render(),
+                r#"valori_http_requests_total{method="POST",route="/v1/records",status_class="4xx"}"#
+            ) - before,
+            1.0,
+            "a genuine authorization (403) failure must also be counted"
+        );
     }
 }

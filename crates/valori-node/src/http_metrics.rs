@@ -83,10 +83,25 @@ pub async fn http_metrics_middleware(req: Request, next: Next) -> Response {
         }
     }
 
-    let method = req.method().to_string();
+    // `Method::as_str()` returns `&'static str` for every standard HTTP
+    // method (no allocation); non-standard methods are rare enough on this
+    // router that falling back to "other" (also `&'static str`) costs
+    // nothing in the common case and avoids ever allocating here.
+    let method: &'static str = match req.method().as_str() {
+        "GET" => "GET",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        _ => "other",
+    };
     // No MatchedPath extension means no route matched at all (a genuine
     // 404) — "unmatched" is itself a bounded, fixed label value, never the
-    // literal unmatched path.
+    // literal unmatched path. This is the one label that genuinely needs an
+    // owned String: the real route template only exists as a `&str` borrowed
+    // from `req`'s extensions, which `next.run(req)` below consumes.
     let route = path.unwrap_or_else(|| "unmatched".to_string());
 
     let _in_flight = InFlightGuard::new();
@@ -94,15 +109,23 @@ pub async fn http_metrics_middleware(req: Request, next: Next) -> Response {
 
     let response = next.run(req).await;
 
-    let status_class = format!("{}xx", response.status().as_u16() / 100);
+    // `&'static str`, not `format!` — status classes are a fixed 5-value set.
+    let status_class: &'static str = match response.status().as_u16() / 100 {
+        1 => "1xx",
+        2 => "2xx",
+        3 => "3xx",
+        4 => "4xx",
+        5 => "5xx",
+        _ => "other",
+    };
     let elapsed = start.elapsed().as_secs_f64();
 
     metrics::counter!(
         "valori_http_requests_total",
         1u64,
-        "method" => method.clone(),
+        "method" => method,
         "route" => route.clone(),
-        "status_class" => status_class.clone()
+        "status_class" => status_class
     );
     metrics::histogram!(
         "valori_http_request_duration_seconds",
