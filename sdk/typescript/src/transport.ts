@@ -41,6 +41,7 @@ import {
  */
 type V1Methods = GeneratedApi<unknown>["v1"];
 type HealthMethods = GeneratedApi<unknown>["health"];
+type ReadyMethods = GeneratedApi<unknown>["ready"];
 
 export type V1Data<K extends keyof V1Methods> = V1Methods[K] extends (
   ...args: never[]
@@ -49,6 +50,12 @@ export type V1Data<K extends keyof V1Methods> = V1Methods[K] extends (
   : never;
 
 export type HealthData<K extends keyof HealthMethods> = HealthMethods[K] extends (
+  ...args: never[]
+) => Promise<HttpResponse<infer D, unknown>>
+  ? D
+  : never;
+
+export type ReadyData<K extends keyof ReadyMethods> = ReadyMethods[K] extends (
   ...args: never[]
 ) => Promise<HttpResponse<infer D, unknown>>
   ? D

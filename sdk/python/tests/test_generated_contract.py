@@ -56,14 +56,15 @@ def test_the_generated_tree_covers_every_contract_operation(contract):
     assert produced - expected == set(), f"generated modules with no contract operation: {produced - expected}"
 
 
-def test_the_contract_still_has_78_public_operations(contract):
-    """The API-3.3 baseline this phase was built on.
+def test_the_contract_still_has_81_public_operations(contract):
+    """The Phase 3 (observability) baseline this phase was built on.
 
     Not a magic number for its own sake: the SDK, the coverage manifests and the
-    docs all state 78, and a contract that quietly grows or shrinks should make
-    those statements fail rather than become stale.
+    docs all state 81, and a contract that quietly grows or shrinks should make
+    those statements fail rather than become stale. Was 78 before Phase 3 added
+    get_ready, get_node_stats, get_collection_stats.
     """
-    assert len(contract_operations(contract)) == 78
+    assert len(contract_operations(contract)) == 81
 
 
 def test_every_generated_module_exposes_the_four_call_forms():

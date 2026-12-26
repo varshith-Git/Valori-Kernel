@@ -1,15 +1,17 @@
 # Observability
 
-This document describes the metrics, logging, and health/readiness surfaces `valori-node` exposes
-today, and the semantics behind each one. It is written as of **Phase 2** of the observability
-initiative ("secure metrics exposure and database performance instrumentation"), building on Phase 1
-("repair existing instrumentation") and Phase 1.5 ("verification"). Phase 2 adds: a private metrics
-listener (implemented, not just designed); shared HTTP request instrumentation; vector/graph/index
-operation instrumentation; a small, deliberately-scoped lock-contention metric; count-shaped histogram
-buckets; and two architecture investigations (cluster snapshot persistence, namespace-id lifetime
-exhaustion). Dashboards, a Docker Compose monitoring profile, tenant-scoped statistics APIs, Grafana,
-alert rules, and OpenTelemetry are **not** covered here; they remain out of scope for this initiative so
-far.
+This document describes the metrics, logging, statistics API, and health/readiness surfaces
+`valori-node` exposes today, and the semantics behind each one. It is written as of **Phase 3** of the
+observability initiative ("readiness, authenticated statistics and tenant isolation"), building on
+Phase 1 ("repair existing instrumentation"), Phase 1.5 ("verification"), and Phase 2 ("secure metrics
+exposure and database performance instrumentation" — private metrics listener, HTTP/vector/graph/index
+instrumentation, lock contention, count-shaped histogram buckets). Phase 3 adds: `GET /ready`
+(standalone + cluster); an authenticated, versioned statistics API (`GET /v1/stats`,
+`GET /v1/namespaces/{name}/stats`) with per-credential tenant isolation; exact O(n)-in-collection-size
+storage accounting (logical vector + metadata bytes) with no fabricated estimates; and a review of five
+specific Phase 2 follow-up items (see "Phase 2 follow-up review" below). Dashboards, a Docker Compose
+monitoring profile, Grafana, alert rules, and OpenTelemetry are **not** covered here; they remain out of
+scope for this initiative so far.
 
 **Scope note, same spirit as `docs/DURABILITY.md`:** this document states exactly what each metric means
 and when it fires — not what a future dashboard should show. If a metric's semantics are unclear from its
@@ -609,11 +611,219 @@ specifically so it is reachable from integration tests.
 - `GET /health` (both routers): **always unauthenticated**. Standalone returns `503` only when a kernel
   pool is at 100% capacity; cluster returns `503` only when no Raft leader is currently visible. Refreshes
   the capacity/collections gauges on every call (O(1)).
-- There is **no dedicated `/ready` endpoint**. Cluster mode has an internal startup `ReadinessGate`
-  (`cluster_server.rs`) that every write/read handler checks before serving from a state machine that
-  hasn't yet caught up to its own startup-committed index — but this gate's state is not exposed on any
-  endpoint today. Adding one is explicitly out of scope for Phase 1 (see "Scope exclusions" in the phase
-  brief) and is a Phase 3 candidate.
+- `GET /ready` (both routers, Phase 3 WP3.1): **always unauthenticated**, same rationale as `/health` —
+  readiness must answer "can a load balancer send traffic here" independent of whether monitoring, auth,
+  or anything else is configured. Distinct question from `/health`: `/health` reports *capacity*
+  (never 503s standalone below 100% pool fill); `/ready` reports *"should a load balancer send traffic
+  here right now."* Response: `{"ready": bool, "reason": string | null}`, 200 when ready, 503 otherwise —
+  no internal paths, credentials, topology, or customer ids in the body, per the brief's "minimal
+  response" requirement.
+  - **Standalone**: ready unless the kernel pool is at 100% capacity (`reason: "capacity_full"`).
+    Standalone's WAL/snapshot/event-log recovery (`engine.try_recover()`) runs **synchronously to
+    completion before the HTTP listener ever binds** (confirmed by reading `main.rs`'s startup sequence)
+    — there is no post-bind "still starting up" window reachable over HTTP, so capacity is the only
+    dimension that applies. This is a real, verified absence of a code path, not an unimplemented check.
+  - **Cluster**: ready only when both (a) the pre-existing startup `ReadinessGate` has latched open
+    (this node's state machine has caught up to its own startup-committed index — `reason:
+    "catching_up"` otherwise) and (b) a Raft leader is currently visible cluster-wide (`reason:
+    "no_leader"` otherwise, the same condition `/health` already uses). These are orthogonal: a node can
+    be individually caught up while a cluster-wide election is still settling.
+  - **Shutdown**: no explicit "shutting down" flag was added. `axum`'s `.with_graceful_shutdown()` stops
+    accepting new TCP connections the instant the shutdown signal fires, so a `/ready` request cannot
+    arrive during the shutdown window in the first place — a flag would be redundant with what the
+    transport layer already guarantees, and would have required threading a new parameter through every
+    router-builder signature for no behavioral gain.
+  - Tested end-to-end against a **real** single-node Raft cluster (not a mock) —
+    `crates/valori-node/tests/readiness.rs`'s `cluster_ready_after_self_election` bootstraps via
+    `bootstrap_cluster` and waits for genuine self-election before asserting 200.
+
+## Statistics API (Phase 3 WP3.2–3.8, 3.10)
+
+**Why this exists alongside Prometheus `/metrics`, not instead of it**: `/metrics` is the
+operator-level monitoring interface (unauthenticated when `VALORI_METRICS_ENABLED` is unset, or reachable
+only on the private listener when it is — see above) — it is not something a tenant/customer credential
+should ever see, and its payload shape (Prometheus text exposition) is wrong for programmatic consumption
+by an SDK or a Cloud dashboard. The statistics endpoints below are a separate, **authenticated**,
+versioned JSON contract for that use case. Both surfaces read the *same* underlying measurements
+(`engine.record_count()`, `namespaces.len()`, etc.) — neither parses the other's output.
+
+### Endpoints
+
+| Endpoint | Scope | Required authorization |
+|---|---|---|
+| `GET /v1/namespaces/{name}/stats` | One collection | `authorize_collection(name)` — same per-collection check `/v1/namespaces/{name}/index` already uses |
+| `GET /v1/stats` | Whole node | `authorize_project_wide()` — rejects **any** collection-scoped key regardless of scope tier (`read_only`/`read_write`/`admin`) |
+
+`/v1/usage` (pre-existing, Phase 1) is **unchanged and kept** for backward compatibility — it has no
+per-collection view and, notably, enforces **no authorization check beyond a valid credential at all**
+(a pre-existing gap from before the centralized `AuthContext` model existed, not something this phase
+silently inherited into the new endpoint: `/v1/stats` does enforce `authorize_project_wide()`).
+`GET /v1/collections/{id}/stats` (the brief's alternate-naming candidate) was **not** added as a second
+route — `/v1/namespaces/{name}/stats` matches the existing `/v1/namespaces/{name}/index` convention
+exactly, and `valori-node` has no stable numeric/opaque collection id distinct from its (mutable) name;
+see "Project/tenant identity boundary" below.
+
+### Authorization matrix
+
+| Credential | `GET /v1/namespaces/{name}/stats` | `GET /v1/stats` |
+|---|---|---|
+| Unauthenticated (no `VALORI_AUTH_TOKEN` configured) | 200 (unrestricted, explicit local-dev posture) | 200 |
+| Legacy `VALORI_AUTH_TOKEN` bearer | 200 (unrestricted) | 200 |
+| Admin key, no `collections` restriction | 200 | 200 |
+| Key scoped to `collections: ["name"]`, any scope tier | 200 for `name`, **403** for any other collection | **403**, always — a collection-scoped key is project-wide-rejected regardless of tier |
+| Key with `restricted_to_project_id` set, wrong `x-valori-project-id` header | 403 (generic project-fencing, enforced by the auth guard for every route, not special-cased here) | 403 |
+| Expired or revoked key | 401 | 401 |
+| Unknown collection name | 404 (after authorization passes — a key not authorized for the name gets 403 first, never leaking whether the name exists; see `authorize_collection`'s own "never leaks existence via status-code distinction" contract) | n/a |
+
+Verified by `crates/valori-node/tests/stats_api.rs` (9 tests) and
+`crates/valori-node/tests/cluster_stats_api.rs` (1 test): accurate counts, 404-after-403 ordering,
+cross-collection rejection, node-stats rejection of an admin-tier-but-collection-scoped key with no
+leakage of totals in the 403 body, expired/revoked-key rejection, and a stale key surviving a
+collection's deletion-and-recreation under the same name without ever seeing the deleted collection's
+state (the new collection gets a new `namespace_id` — ids are never reused, see `CollectionRegistry`).
+
+### Project/tenant identity boundary (WP3.3 — stated plainly, not assumed)
+
+One `valori-node` process serves **one project**. Multi-project isolation across several *different*
+`valori-node` processes on the same host is the separate shared-hosting worker's job
+(`VALORI_SHARED_ROOT`/`shared.rs`), not this process's. Within one process, `restricted_to_project_id` +
+the `x-valori-project-id` header (pre-existing, generic to every route via the auth guards) is the only
+project-level fence available — this phase did **not** invent a second, narrower project-identity
+mechanism, because the kernel/node has no additional project-identity concept to enforce beyond what the
+auth guard already checks for every route. A collection's **name** is mutable (rename exists) and is
+**never** treated as an authorization identity on its own merit — `authorize_collection` resolves the
+current `namespace_id` for the name at request time and checks the credential's `collections` list by
+name, which is the same identity model every other collection-scoped endpoint in this codebase already
+uses (not a new, weaker check introduced for stats).
+
+### Collection statistics — field sources and complexity
+
+| Field | Source | Complexity | Availability |
+|---|---|---|---|
+| `namespace_id` | `CollectionRegistry::resolve` | O(1) | always |
+| `records` | `KernelState::iter_records_in_ns` | **O(n)** in this collection's own record count — never a whole-database scan | always |
+| `dimension`, `metric` | `CollectionRegistry::config` | O(1) | always |
+| `graph.nodes` | `KernelState::node_count_in_ns` (new, Phase 3 — see below) | **O(n)** in this collection's own graph-node count | always |
+| `graph.edges` | — | would require an O(total edges) scan (no per-namespace edge linked list exists — edge namespace membership is derived indirectly via the edge's `from` node) | **always `null`** — not fabricated as `0` |
+| `index.index_type`, `index.ready` | `IndexOps::get_index_state` (pre-existing) | O(1) | always |
+| `storage.logical_vector_bytes` | summed in the same O(n) pass as `records` (`vector.len() * 4`, Q16.16) | O(n), same pass, no extra scan | always |
+| `storage.metadata_bytes` | summed in the same O(n) pass (`metadata` byte length) | O(n), same pass | always |
+| `storage.physical_storage_bytes` | — | WAL/snapshot artifacts are shared across every collection in the process; no proportional-multiplication estimate is used (explicitly prohibited by this phase's brief — it would be wrong whenever collections differ in dimension, metadata size, index type, or graph density) | **always `null`** |
+| `created_at`, `updated_at` | — | `CollectionRegistry` carries no such field today (confirmed absent, not merely unwired) | **always absent from the response** (an `Option`, serialized as omitted, not a fabricated `0`) |
+
+A new kernel method, `KernelState::node_count_in_ns` (`crates/valori-kernel/src/state/kernel.rs`), was
+added specifically so `graph.nodes` could be O(n) instead of O(total nodes in the whole database): it
+walks the pre-existing per-namespace intrusive linked list (`namespace_node_heads`, already correctly
+maintained by `CreateNode`'s apply branch and unlinked on delete) the same way `iter_records_in_ns`
+already does for records — the equivalent list for records already existed and was already O(n); only
+the graph-node count needed a new accessor. `iter_nodes_in_ns` itself (O(total), pre-existing, used by
+GraphRAG traversal) was left completely unchanged — this is a pure addition, not a replacement.
+`graph.edges` has no equivalent cheap path today: edges carry no per-namespace linked list at all, so an
+exact per-collection edge count would need either a new data-model addition (out of this phase's scope)
+or an O(total edges) scan (explicitly prohibited by WP3.4) — reported as `null`, not `0`.
+
+### Node-wide statistics — field sources and complexity
+
+| Field | Source | Complexity |
+|---|---|---|
+| `mode` | `"standalone"` or `"cluster"`, a compile-time-known literal | O(1) |
+| `collections` | `namespaces.len()` (standalone) / `sm.list_namespaces().len()` (cluster, shard-0-authoritative — see below) | O(1) |
+| `records`, `graph.nodes`, `graph.edges` | standalone: `engine.record_count()`/`node_count()`/`edge_count()` (pre-existing O(1) counters); cluster: summed across every shard's own `state_machine.with_state(...)` | O(1) standalone; O(shard count) cluster, same pattern the pre-existing cluster `/v1/usage` handler already uses |
+| `storage.event_log_bytes`, `storage.snapshot_bytes` | `UsageStorage` — the exact same struct and computation `/v1/usage` already uses (no duplicated accounting, per WP3.6's "Prometheus and JSON statistics should consume shared underlying measurements") | same as `/v1/usage` |
+| `ready` | the exact same readiness computation `/ready` returns (`compute_readiness`, shared function in cluster mode) | O(1) |
+| `replication` | cluster only: current leader, role, term from `raft.metrics()`; **always `null` on standalone** (there is no replication to report) | O(1) |
+
+**Cluster-mode caveats, inherited from the pre-existing `/v1/usage` cluster handler, not newly
+introduced**: `collections` is shard-0-authoritative (`CollectionRegistry` itself is not sharded — see
+`DataPlaneState.sm` vs `.shards` in `AGENTS.md`'s cluster architecture notes); `storage.snapshot_bytes`
+is always `0` in cluster mode (cluster-mode durability is Raft's own log-compaction mechanism, not a
+single stat-able file — the same documented reason `/v1/usage` already gives).
+
+**WP3.6 candidate fields evaluated but not implemented**: `uptime` and `last successful snapshot
+timestamp` were in the brief's candidate list. Neither has an existing authoritative source today —
+confirmed by checking: there is no process-start `Instant` or "last snapshot succeeded at" timestamp
+tracked anywhere in `valori-node` to reuse. Adding either would mean introducing new state-tracking (a
+started-at `Instant` stored on `Engine`/`DataPlaneState`; a timestamp set wherever a snapshot write
+currently succeeds), not just wiring up something that already exists — out of proportion to what this
+phase's brief asked for ("reuse existing authoritative sources," not "add new ones"). Named explicitly
+as a Phase 4 prerequisite below rather than silently dropped or faked with a `0`/`null` that looks like
+real data.
+
+### Storage accounting (WP3.5) — what is and is not measured
+
+Exact, computed from real per-record data, no estimation:
+- **`logical_vector_bytes`**: `records_in_this_namespace * dimension * 4` (Q16.16 is always 4 bytes/dim).
+- **`metadata_bytes`**: the sum of each record's stored metadata byte length.
+
+Deliberately `null`, not estimated:
+- **`physical_storage_bytes`** (collection scope): the WAL and any snapshot are **shared** across every
+  collection in the process. A proportional estimate (`total_bytes * this_collection's_record_count /
+  total_record_count`) was considered and explicitly rejected — it would misrepresent any collection
+  whose dimension, metadata size, index type, or graph density differs from the process average, which
+  is the common case, not an edge case. Making this field exact would need a storage-layer redesign
+  (per-namespace WAL segmentation or an on-disk accounting pass) — out of this phase's scope, named as a
+  Phase 4 prerequisite below.
+- **`storage.snapshot_bytes`** (node scope, cluster mode only): see the cluster caveat above.
+
+### Example requests
+
+```bash
+# OSS admin / unrestricted identity — node-wide totals
+curl -s -H "Authorization: Bearer $VALORI_AUTH_TOKEN" http://localhost:3000/v1/stats
+
+# Project-scoped credential — same call, same shape; a credential restricted to one
+# project via `restricted_to_project_id` additionally needs the project header:
+curl -s -H "Authorization: Bearer $TOKEN" -H "x-valori-project-id: proj_123" \
+  http://localhost:3000/v1/stats
+
+# Collection-scoped credential — only its own collection's stats, 403 on any other name
+curl -s -H "Authorization: Bearer $COLLECTION_SCOPED_TOKEN" \
+  http://localhost:3000/v1/namespaces/tenant-acme/stats
+```
+
+```python
+from valoricore.remote import SyncRemoteClient
+c = SyncRemoteClient("http://localhost:3000", token=COLLECTION_SCOPED_TOKEN)
+# Note: the embedded SDK documented in AGENTS.md (python/valoricore) does not yet
+# expose stats()/ready() as of this phase — see "Known limitations" below. The
+# generated/handwritten SDK under sdk/python does:
+from valori import ValoriClient
+client = ValoriClient(base_url="http://localhost:3000", api_key=COLLECTION_SCOPED_TOKEN)
+client.collection("tenant-acme").stats()
+client.meta.ready()        # unauthenticated
+client.meta.stats()        # requires an unrestricted/project-wide identity
+```
+
+```typescript
+import { ValoriClient } from "@valori/sdk";
+const client = new ValoriClient({ endpoint: "http://localhost:3000", apiKey: TOKEN });
+await client.collection("tenant-acme").stats();
+await client.meta.ready();
+await client.meta.stats();
+```
+
+**Valori Cloud integration boundary**: these endpoints answer "what does this node/collection contain,"
+authenticated the same way every other data-plane call is. They do **not** implement, and are not a
+substitute for, a billing/quota/usage-metering system — no quota enforcement, rate limiting, or
+billing-period aggregation was added or implied (per the brief's explicit "no billing changes" exclusion).
+A Cloud control plane wanting a billing signal should treat these as a point-in-time read, polled at
+whatever cadence it needs, the same way it would poll any other data-plane endpoint.
+
+### Concurrency (WP3.8)
+
+Every stats read takes only the same short-lived lock every other read handler already takes (a
+`tokio::sync::RwLock` read guard for the duration of the O(n)-in-collection-size iteration, never held
+across an `.await`). `crates/valori-node/tests/stats_api.rs`'s
+`stats_requests_do_not_deadlock_with_concurrent_inserts_and_searches` runs 100 concurrent inserts, 100
+concurrent stats reads, and 100 concurrent searches against the same collection via `tokio::task::JoinSet`
+and asserts: no deadlock, no panic, every observed `records` count is within the range the insert loop
+could have actually produced (never more than the total ever inserted), and the final count is exact
+once every insert has landed. No dedicated throughput benchmark was run for this phase specifically —
+Phase 2's WP2.9 benchmark harness (`benchmarks/http_ab_bench.sh`) was not re-run for the two new read-only
+endpoints, since their complexity bound (O(n) in one collection, not the whole database) and lock
+discipline (shared with every pre-existing read handler) give no reason to expect a different latency
+profile than `/v1/search`'s existing benchmarked numbers above; re-running the full harness for two
+additive GET endpoints was judged disproportionate to this phase's scope.
 
 ## Determinism guarantees
 
@@ -725,6 +935,22 @@ by default in the container image) — this is no longer deferred.
 - No alert rules exist anywhere in this repository. Sensible thresholds (e.g. `valori_record_fill_ratio >
   0.9`, no Raft leader for >60s, `valori_raft_state_hash_match == 0`) are a product/ops decision this
   document does not invent values for.
+- `storage.physical_storage_bytes` (collection scope) and `created_at`/`updated_at` (both scopes) are
+  always `null`/absent — see the "Statistics API" section's field tables above for exactly why each one
+  cannot be measured today without either a storage-layer redesign or a data-model addition neither of
+  which this phase implements.
+- `graph.edges` (collection scope) is always `null` — no per-namespace edge linked list exists today (see
+  the "Statistics API" section above); only `graph.nodes` got a new O(n) accessor this phase.
+- `python/valoricore` (the embedded/FFI SDK `AGENTS.md`'s own "Python SDK quick reference" documents) was
+  **deliberately not updated** with `ready()`/`stats()` methods this phase. It predates the OpenAPI
+  generation pipeline entirely (no `api-coverage.yaml`, no `sdk-coverage-check.py` gate, no
+  `sdk/generator.lock.json` entry — confirmed by checking what that pipeline actually covers), is not
+  itself generated from the contract, and carries legacy surface (`list_contradictions`/
+  `resolve_contradiction`) already marked deprecated for a different reason. `sdk/python` (generated +
+  handwritten wrapper layer, `ValoriClient`) is the SDK this phase's WP3.9 work actually extends, and is
+  the one the mechanical coverage/reproducibility gates hold accountable to the contract. Naming this
+  explicitly rather than silently leaving `python/valoricore` stale: a future phase that wants readiness/
+  stats on that surface too should treat it as its own, separate task.
 
 ## Architecture investigations (Phase 2 WP2.11 — investigation only, no behavior changed)
 
@@ -802,26 +1028,100 @@ currently live." It is (b): a hard cap on collections ever created in a project'
 durably, confirmed by a real restart-and-recover test, not just in-process reasoning. No namespace-id
 reuse behavior was implemented or changed — this was investigation only, as instructed.
 
-## Phase 3 prerequisites
+## Phase 2 follow-up review (Phase 3 WP3.11 — review only, no rewrite)
 
-(Phase 2's own open items; Phase 1/1.5's items not yet done are folded in here too.)
+Five specific items this phase was asked to review, not redesign:
 
-1. A dedicated `GET /ready` endpoint exposing the cluster `ReadinessGate`'s internal state.
-2. A tenant-scoped statistics API (`/v1/stats` or similar) — `/v1/usage` today is whole-node, not
-   per-collection/per-project.
+1. **Residual HTTP perf regression** (Phase 2 WP2.9's own finding): still accurately described above —
+   search/c=8 improved from −11.1% to −1.2% after the allocation fix, with a disclosed ~4.5%
+   single-machine noise floor making anything smaller than that unconfirmable without a quieter/dedicated
+   machine. Nothing new found on review; the caveat stands as written. Not re-benchmarked this phase
+   (see "Concurrency" in the Statistics API section above for why the two new endpoints weren't judged to
+   need it).
+2. **Private listener deployment defaults**: still accurate — `VALORI_METRICS_ENABLED` unset is zero
+   behavior change, `/metrics` stays on the main port. Newly verified this phase (not merely re-asserted):
+   `/ready` and `/v1/stats` do **not** leak onto the private, metrics-only listener either — extended
+   `crates/valori-node/tests/private_metrics_listener.rs`'s existing exclusivity probe
+   (`standalone_and_cluster_private_routers_both_serve_metrics_only`) to assert 404 for both new paths on
+   `build_metrics_only_router()`.
+3. **Missing cluster lock instrumentation**: the "Lock contention" section's existing rationale (cluster
+   writes go through Raft consensus, not a simple `RwLock` the HTTP handler waits on — `valori_raft_*` is
+   the correct existing signal, not a mislabeled "lock" metric) was re-read and confirmed still correct;
+   nothing to change. Phase 4 prerequisite 5 below still stands.
+4. **Handler-level vs. executor-level instrumentation**: today, every metric in the "Metric catalog"
+   above is **handler-level** (measured in the axum handler function, around the direct
+   `engine.read()/.write()` call or — for the one migrated write path — around the whole
+   `run_graph_inline` call). There is currently no **executor-level** (per-`TaskSpec`, inside the
+   `Operation → Planner → ExecutionGraph → Executor` pipeline) instrumentation at all, because — per
+   `AGENTS.md`'s "Crate layout" table (`valori-planner`/`valori-effect` rows) — only `POST /v1/records`'s
+   standalone path is wired through that pipeline today (Phase A12); every other handler still calls the
+   engine directly. The concrete future
+   hook point, reviewed but **not implemented** this phase (no task asked for it, and adding a metric to
+   a hot per-task loop inside the one orchestration path this codebase is actively migrating onto is the
+   kind of change that needs its own design pass, not a drive-by addition): `TaskRunner::run`'s per-task
+   loop in `crates/valori-node/src/runner.rs` (`for task_id in sorted_task_ids { ... self.run_with_retry
+   (task_impl, ...).await? ... }`) is where a `valori_task_execution_duration_seconds{kind}` histogram
+   would go, labeled by `TaskSpec.kind` (a bounded `TaskKind` enum — low cardinality, same shape as
+   `valori_vector_operation_duration_seconds`'s `op` label) and outcome (ok/retried/failed, from
+   `run_with_retry`'s own retry loop). This would sit *underneath* the existing handler-level metric for
+   the same request (both would fire for `POST /v1/records` today), not replace it — the handler-level
+   metric answers "how long did this HTTP request take," the executor-level one would answer "which task
+   kind, inside a multi-task graph, is slow," a question only the planner's plans actually need answered.
+   **Do not bypass the planner for a complex (multi-task) operation to make this easier to instrument
+   later** — the planner/executor split exists for reasons independent of observability (caching,
+   determinism, capability-gating), and an `OperationKind` variant with no handler wired to it yet is an
+   intentional integration point for a future phase, not dead code to delete (see the "Planner
+   Architecture Decision" note this repository's own agent-memory already carries, consistent with this
+   finding).
+5. **Remaining cluster integration-test coverage**: this phase corrects a stale claim from Phase 2's own
+   "Phase 3 prerequisites" (now below) that no cluster integration-test harness existed in this
+   workspace — it does (`valori_node::cluster::bootstrap_cluster`, used by 18 existing test files, e.g.
+   `cluster_boot.rs`, `cluster_api.rs`, `cluster_data_plane.rs`), and this phase used it directly, for
+   real (not mocked) cluster readiness and stats tests (`readiness.rs`'s
+   `cluster_ready_after_self_election`, `cluster_stats_api.rs`). What genuinely remains missing,
+   confirmed by reading every `bootstrap_cluster` call site in this workspace: **every one of them
+   bootstraps a single-node Raft "cluster"** (one member, self-elected leader) — real multi-node (3+)
+   replication, failover, and quorum-loss behavior has no integration-test coverage anywhere in this
+   repository today. That gap is renumbered into the prerequisites list below (item 4), corrected rather
+   than left as a stale "no harness" claim.
+
+## Phase 4 prerequisites
+
+(Phase 3's own open items; anything from Phase 1/1.5/2 not yet done is folded in here too. Items 1–2
+below are what Phase 2's own list called "Phase 3 prerequisites" 1–2 — both delivered this phase, kept
+here crossed out for continuity rather than silently deleted.)
+
+1. ~~A dedicated `GET /ready` endpoint exposing the cluster `ReadinessGate`'s internal state.~~ **Done —
+   Phase 3 WP3.1.**
+2. ~~A tenant-scoped statistics API (`/v1/stats` or similar).~~ **Done — Phase 3 WP3.2–3.8**
+   (`GET /v1/stats`, `GET /v1/namespaces/{name}/stats`); `/v1/usage` kept unchanged for compatibility.
 3. A product/durability decision on cluster mode's `/v1/snapshot/save` (see "Architecture
    investigations" §A above) — whether to make it actually persist, or to document/rename it to match
-   what it really does.
-4. A cluster integration-test harness (none exists in this workspace today) to measure the
-   `collection`-labeled ANN metric family's real series growth end-to-end, rather than relying on the
-   analytical bound in "Cardinality budget by metric family" above — the same harness would let
-   `valori_index_builds_in_flight`/`_build_records_total` and
-   `valori_graph_traversal_visited_nodes`/`_limit_hits_total` be implemented against real, not
-   fabricated, signals.
-5. `valori_lock_hold_duration_seconds` — needs a dedicated design pass for how to measure hold time
-   without risking the lock-lifetime/aliasing concerns raised in "Lock contention" above.
-6. Lock-category instrumentation for cluster mode's actual contention points (its locks are different in
-   kind from standalone's single engine `RwLock` — e.g. the per-shard `cluster_indexes` map), once a
-   cluster test harness (item 4) exists to validate it against.
-7. Dashboards, Docker Compose monitoring profile, Grafana, alert rules, OpenTelemetry — unchanged,
-   out of scope through Phase 2.
+   what it really does. Still open; Phase 3 preserved this finding without implementing either option,
+   per this phase's own "preserve, don't redesign" instruction.
+4. A genuinely **multi-node** (3+) cluster integration-test harness — the single-node harness
+   (`bootstrap_cluster`, used by 18 test files including this phase's own `readiness.rs`/
+   `cluster_stats_api.rs`) exists and is actively used, but real replication, failover under node loss,
+   and quorum-loss behavior have no test coverage anywhere in this repository (see WP3.11 review, item 5,
+   above — this corrects Phase 2's stale "no harness exists" framing of the same underlying gap). Would
+   also let `collection`-labeled ANN metric series growth be measured end-to-end across real nodes
+   instead of the analytical bound in "Cardinality budget by metric family" above.
+5. `valori_lock_hold_duration_seconds`, and cluster-mode lock/contention instrumentation (its locks differ
+   in kind from standalone's single engine `RwLock` — e.g. the per-shard `cluster_indexes` map) — both
+   still need item 4's harness to validate against, and a dedicated design pass for hold-time measurement
+   without the lifetime/aliasing risk raised in "Lock contention" above.
+6. An executor-level (`TaskRunner`-loop) per-task-kind duration metric — see WP3.11 review item 4 above
+   for the concrete hook point and label shape. Deferred, not forgotten: today only one write path routes
+   through the planner/executor at all, so this metric would cover a small fraction of traffic until more
+   handlers migrate onto that pipeline.
+7. `storage.physical_storage_bytes` made exact for collection scope — needs a storage-layer redesign
+   (per-namespace WAL segmentation or an on-disk accounting pass), named in the "Statistics API" section
+   above; explicitly not attempted this phase (no proportional estimate was used as a substitute).
+8. `python/valoricore` (the embedded/FFI SDK) does not expose `ready()`/`stats()` — a deliberate scope
+   boundary this phase, not an oversight; see "Known limitations" above.
+9. `uptime` and "last successful snapshot timestamp" on `GET /v1/stats` — evaluated this phase (WP3.6),
+   not implemented: no existing authoritative source to reuse; would need new state-tracking, which is a
+   small but real design decision (where does the clock live in cluster mode, across shards?) better
+   made deliberately than as a drive-by addition.
+10. Dashboards, Docker Compose monitoring profile, Grafana, alert rules, OpenTelemetry — unchanged,
+    out of scope through Phase 3.

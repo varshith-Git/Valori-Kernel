@@ -20,6 +20,7 @@ from typing import Any, Mapping, Optional, Sequence
 from valori_generated.api.collections import (
     create_collection as _create_collection,
     delete_collection as _delete_collection,
+    get_collection_stats as _get_collection_stats,
     list_collections as _list_collections,
 )
 from valori_generated.api.graph import graphrag as _graphrag
@@ -118,6 +119,14 @@ class Collection:
             max_graph_candidates=max_graph_candidates,
         )
         return self._t.call(_graphrag, body=body)
+
+    def stats(self) -> Any:
+        """This collection's statistics. ``GET /v1/namespaces/{name}/stats``.
+
+        Requires authorization against this specific collection — a key
+        scoped to a different collection gets a 403, not a 404, for a
+        collection it has no visibility into."""
+        return self._t.call(_get_collection_stats, name=self._name)
 
 
 class Collections(Resource):
@@ -308,6 +317,10 @@ class AsyncCollection:
             max_graph_candidates=max_graph_candidates,
         )
         return await self._t.acall(_graphrag, body=body)
+
+    async def stats(self) -> Any:
+        """See :meth:`Collection.stats`."""
+        return await self._t.acall(_get_collection_stats, name=self._name)
 
 
 class AsyncCollections(Resource):

@@ -37,6 +37,8 @@ from valori_generated.api.ingest import (
 from valori_generated.api.meta import (
     get_health as _get_health,
     get_models_health as _get_models_health,
+    get_node_stats as _get_node_stats,
+    get_ready as _get_ready,
     get_shard_routing as _get_shard_routing,
     get_usage as _get_usage,
     get_version as _get_version,
@@ -123,6 +125,11 @@ class Meta(Resource):
         """``GET /health``. The one unauthenticated operation in the contract."""
         return self._t.call(_get_health)
 
+    def ready(self) -> Any:
+        """``GET /ready``. Also unauthenticated. Whether this node can serve
+        traffic right now — distinct from ``health()``'s capacity snapshot."""
+        return self._t.call(_get_ready)
+
     def version(self) -> Any:
         """``GET /v1/version``."""
         return self._t.call(_get_version)
@@ -130,6 +137,13 @@ class Meta(Resource):
     def usage(self) -> Any:
         """``GET /v1/usage``."""
         return self._t.call(_get_usage)
+
+    def stats(self) -> Any:
+        """``GET /v1/stats``. Node-wide statistics — requires an
+        unrestricted (project-wide) identity; a collection-scoped key is
+        rejected regardless of its scope tier. For one collection's
+        statistics, see :meth:`Collection.stats`."""
+        return self._t.call(_get_node_stats)
 
     def models_health(self) -> Any:
         """``GET /v1/models/health``."""
@@ -507,6 +521,10 @@ class AsyncMeta(Resource):
         """``GET /health``. The one unauthenticated operation in the contract."""
         return await self._t.acall(_get_health)
 
+    async def ready(self) -> Any:
+        """``GET /ready``. See :meth:`Meta.ready`."""
+        return await self._t.acall(_get_ready)
+
     async def version(self) -> Any:
         """``GET /v1/version``."""
         return await self._t.acall(_get_version)
@@ -514,6 +532,10 @@ class AsyncMeta(Resource):
     async def usage(self) -> Any:
         """``GET /v1/usage``."""
         return await self._t.acall(_get_usage)
+
+    async def stats(self) -> Any:
+        """``GET /v1/stats``. See :meth:`Meta.stats`."""
+        return await self._t.acall(_get_node_stats)
 
     async def models_health(self) -> Any:
         """``GET /v1/models/health``."""

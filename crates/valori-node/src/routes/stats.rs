@@ -54,6 +54,7 @@ use axum::response::Response;
 
 use crate::api::{
     CollectionStatsResponse, NodeStatsResponse, ReadyResponse, StatsGraphCounts, StatsIndexInfo,
+    StatsStorageInfo,
 };
 use crate::api_keys::AuthContext;
 use crate::error_codes::{collection_not_found, forbidden};
@@ -71,6 +72,8 @@ pub struct CollectionStatsData {
     pub graph_nodes: usize,
     pub index_type: Option<String>,
     pub index_ready: bool,
+    pub logical_vector_bytes: u64,
+    pub metadata_bytes: u64,
 }
 
 /// Node-wide statistics.
@@ -120,6 +123,11 @@ pub async fn collection_stats<O: StatsOps>(
         index: StatsIndexInfo {
             index_type: d.index_type,
             ready: d.index_ready,
+        },
+        storage: StatsStorageInfo {
+            logical_vector_bytes: d.logical_vector_bytes,
+            metadata_bytes: d.metadata_bytes,
+            physical_storage_bytes: None,
         },
         created_at: None,
         updated_at: None,

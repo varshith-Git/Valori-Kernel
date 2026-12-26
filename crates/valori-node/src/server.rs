@@ -4439,7 +4439,14 @@ impl crate::routes::stats::StatsOps for SharedEngine {
         namespace_id: u16,
     ) -> crate::routes::stats::CollectionStatsData {
         let engine = self.read().await;
-        let records = engine.state.iter_records_in_ns(namespace_id).count();
+        let mut records = 0usize;
+        let mut logical_vector_bytes = 0u64;
+        let mut metadata_bytes = 0u64;
+        for rec in engine.state.iter_records_in_ns(namespace_id) {
+            records += 1;
+            logical_vector_bytes += (rec.vector.len() as u64) * 4;
+            metadata_bytes += rec.metadata.as_ref().map(|m| m.len() as u64).unwrap_or(0);
+        }
         let graph_nodes = engine.state.node_count_in_ns(namespace_id);
         let config = engine.namespaces.config(namespace_id);
         let index_state = engine.index_state(namespace_id);
@@ -4448,6 +4455,8 @@ impl crate::routes::stats::StatsOps for SharedEngine {
             records,
             dimension: config.map(|c| c.dim),
             metric: config.map(|c| c.metric.as_str().to_string()),
+            logical_vector_bytes,
+            metadata_bytes,
             graph_nodes,
             index_type: index_state.desired.map(|spec| spec.index_type).or_else(|| {
                 engine

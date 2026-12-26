@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ready": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether this node can serve traffic right now
+         * @description Always unauthenticated, independent of Prometheus/Grafana/Alloy — same rationale as /health. Distinct from /health: /health reports capacity (never 503s standalone below 100% pool fill); /ready answers only 'should a load balancer send traffic here right now.' Standalone recovery (WAL/snapshot/event-log replay) completes before the HTTP listener ever binds, so there is no post-bind 'still starting up' window to report here — capacity is the only dimension that applies.
+         */
+        get: operations["get_ready"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/assertions/verification/{id}": {
         parameters: {
             query?: never;
@@ -790,6 +810,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/namespaces/{name}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One collection's statistics
+         * @description records/graph.nodes are O(this collection's own size), never a whole-database scan. graph.edges, created_at, and updated_at are `null` — not available without either an expensive whole-graph scan (edges) or a field this data model doesn't carry yet (timestamps). See docs/OBSERVABILITY.md's statistics section.
+         */
+        get: operations["get_collection_stats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/operations": {
         parameters: {
             query?: never;
@@ -1161,6 +1201,26 @@ export interface paths {
          * @description Tombstones the record so it stops appearing in search results while its slab slot and audit history are retained.
          */
         post: operations["soft_delete_record"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Node-wide statistics (project-wide / operator scope only)
+         * @description A collection-scoped key is rejected (403) regardless of its scope tier — this endpoint, unlike the legacy /v1/usage, enforces `authorize_project_wide()`. Reuses the same measurements /health and /v1/usage already compute (no duplicated accounting).
+         */
+        get: operations["get_node_stats"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1647,6 +1707,48 @@ export interface components {
             metric?: null | components["schemas"]["Metric"];
             name: string;
             record_count?: number | null;
+        };
+        /**
+         * @description `GET /v1/namespaces/{name}/stats` — one collection's statistics.
+         *     Authorization: `AuthContext::authorize_collection(name)` — the same
+         *     check every other collection-scoped endpoint already uses.
+         */
+        CollectionStatsResponse: {
+            /**
+             * Format: int64
+             * @description Not available from `CollectionRegistry` today (no timestamp field
+             *     exists on it) — `null`, never a fabricated value. See
+             *     docs/OBSERVABILITY.md's stats section.
+             */
+            created_at?: number | null;
+            /** Format: int32 */
+            dimension?: number | null;
+            graph: components["schemas"]["StatsGraphCounts"];
+            index: components["schemas"]["StatsIndexInfo"];
+            metric?: string | null;
+            /**
+             * @description The name the caller requested — mutable, never used as an
+             *     authorization identity (see `namespace_id` for the immutable one).
+             */
+            name: string;
+            /**
+             * Format: int32
+             * @description The immutable collection identifier. Stable for the collection's
+             *     entire lifetime; never reused even after the collection is dropped
+             *     (see docs/OBSERVABILITY.md's "Architecture investigations" §B).
+             */
+            namespace_id: number;
+            /**
+             * @description O(records in this collection) — walks the collection's own
+             *     per-namespace record list, never the whole database.
+             */
+            records: number;
+            /** Format: int32 */
+            schema_version: number;
+            scope: string;
+            storage: components["schemas"]["StatsStorageInfo"];
+            /** Format: int64 */
+            updated_at?: number | null;
         };
         CommunityDetectRequest: {
             /** Format: int32 */
@@ -2778,6 +2880,27 @@ export interface components {
             /** Format: int32 */
             record_id?: number | null;
         };
+        /**
+         * @description `GET /v1/stats` — node-wide statistics. Authorization:
+         *     `AuthContext::authorize_project_wide()` — a collection-scoped key is
+         *     rejected (403) regardless of its scope tier, exactly like every other
+         *     project-wide endpoint (snapshot, storage, replication). This is also
+         *     WP3.6's operator-restricted endpoint: node-wide totals and
+         *     per-collection totals are two different privilege levels, and this one
+         *     IS the restricted one.
+         */
+        NodeStatsResponse: {
+            collections: number;
+            graph: components["schemas"]["StatsGraphCounts"];
+            mode: string;
+            ready: components["schemas"]["ReadyResponse"];
+            records: number;
+            replication?: null | components["schemas"]["ReplicationInfoSchema"];
+            /** Format: int32 */
+            schema_version: number;
+            scope: string;
+            storage: components["schemas"]["UsageStorage"];
+        };
         OperationDetailResponse: {
             collection: string;
             /** @description Canonical v1 operation identity. Always a string (§13). */
@@ -2946,6 +3069,23 @@ export interface components {
             key: string;
         };
         /**
+         * @description Minimal, intentionally small response — never carries filesystem paths,
+         *     credentials, cluster topology, customer identifiers, or any other
+         *     diagnostic detail beyond "can this node serve traffic right now, and if
+         *     not, which of a small closed set of reasons."
+         */
+        ReadyResponse: {
+            ready: boolean;
+            /**
+             * @description `None` when `ready` is true. One of a closed set when false:
+             *     `"capacity_full"` (standalone, a kernel pool is at 100%),
+             *     `"catching_up"` (cluster, local apply has not yet reached the
+             *     startup-committed index), `"no_leader"` (cluster, no leader is
+             *     currently visible).
+             */
+            reason?: string | null;
+        };
+        /**
          * @description The unified proof of one completed Operation, as it crosses the wire.
          *
          *     Mirrors [`valori_effect::Receipt`], which lives in a crate with no `utoipa`
@@ -3054,6 +3194,17 @@ export interface components {
              *     Round-tripping is lossy at the Q16.16 quantum, by design.
              */
             vector: number[];
+        };
+        /**
+         * @description Mirrors `NodeStatsResponse.replication`'s actual runtime shape
+         *     (cluster mode only) — see that field's doc comment.
+         */
+        ReplicationInfoSchema: {
+            /** Format: int64 */
+            leader?: number | null;
+            role: string;
+            /** Format: int64 */
+            term: number;
         };
         /** @description 16-byte client idempotency token. A replay returns the record the first request created, with `deduplicated: true`. */
         RequestId: string | number[];
@@ -3330,6 +3481,57 @@ export interface components {
         StateProofResponse: {
             /** @description 64 lowercase hex characters (32 bytes). */
             final_state_hash: string;
+        };
+        StatsGraphCounts: {
+            /**
+             * @description `null` when not available without an expensive, disproportionate
+             *     computation for this scope — see the field's use site for which
+             *     scope and why (collection-scoped edge counts specifically; node-wide
+             *     edge counts ARE available, at the same cost `/health` already pays).
+             */
+            edges?: number | null;
+            nodes: number;
+        };
+        StatsIndexInfo: {
+            /** @description `null` when no index is configured (brute-force/exact search). */
+            index_type?: string | null;
+            /** @description True once a generation is actively serving searches. */
+            ready: boolean;
+        };
+        /**
+         * @description Phase 3 WP3.5 — storage accounting. Deliberately narrow: these are the
+         *     only two fields in WP3.5's candidate list ("logical vector payload
+         *     bytes", "metadata payload bytes") this data model can compute EXACTLY,
+         *     in O(this collection's own record count) — summed in the same pass
+         *     `records`/`graph.nodes` already walk, not a second traversal. Everything
+         *     else in that list (graph storage, index storage, per-namespace physical
+         *     database/WAL/snapshot storage) genuinely requires either a whole-database
+         *     scan this phase's brief forbids, or a storage-layer redesign this phase's
+         *     brief explicitly defers — see docs/OBSERVABILITY.md's statistics section.
+         *     `physical_storage_bytes` is always `null`: WAL/snapshot artifacts are
+         *     shared across every collection in the project, so there is no exact
+         *     per-collection physical byte count to report, and this phase does not
+         *     estimate one by proportional multiplication (explicitly forbidden —
+         *     inaccurate across differing dimensions/metadata sizes/indexes/graph
+         *     structure).
+         */
+        StatsStorageInfo: {
+            /**
+             * Format: int64
+             * @description Exact: sum of `vector.len() * 4` (Q16.16 = 4 bytes/dimension) across
+             *     every live record in this collection.
+             */
+            logical_vector_bytes: number;
+            /**
+             * Format: int64
+             * @description Exact: sum of each live record's stored metadata length, in bytes.
+             */
+            metadata_bytes: number;
+            /**
+             * Format: int64
+             * @description Always `null` today — see this struct's own doc comment.
+             */
+            physical_storage_bytes?: number | null;
         };
         StatusView: {
             current_leader?: null | components["schemas"]["u64"];
@@ -3712,6 +3914,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HealthResponse"];
+                };
+            };
+        };
+    };
+    get_ready: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ready to serve */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadyResponse"];
+                };
+            };
+            /** @description A kernel pool is at 100% capacity */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadyResponse"];
                 };
             };
         };
@@ -6032,6 +6263,56 @@ export interface operations {
             };
         };
     };
+    get_collection_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Collection name */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Collection statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionStatsResponse"];
+                };
+            };
+            /** @description Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The presented key authenticated but its scope does not satisfy this operation's `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description No such collection */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
     list_operations: {
         parameters: {
             query?: never;
@@ -7062,6 +7343,44 @@ export interface operations {
             };
             /** @description Commit or audit-chain failure */
             500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    get_node_stats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Node-wide statistics */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeStatsResponse"];
+                };
+            };
+            /** @description Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description The presented key authenticated but its scope does not satisfy this operation's `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

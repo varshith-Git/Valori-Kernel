@@ -27,7 +27,7 @@ function camel(operationId: string): string {
 function generatedMethods(): Set<string> {
   const api = new GeneratedApi(new HttpClient({}));
   const names = new Set<string>();
-  for (const group of [api.health, api.v1] as Array<Record<string, unknown>>) {
+  for (const group of [api.health, api.ready, api.v1] as Array<Record<string, unknown>>) {
     for (const [name, value] of Object.entries(group)) {
       if (typeof value === "function") names.add(name);
     }
@@ -43,16 +43,17 @@ describe("generated client", () => {
     expect([...produced].filter((n) => !expected.has(n))).toEqual([]);
   });
 
-  it("still describes 78 public operations", () => {
+  it("still describes 81 public operations", () => {
     // Not a magic number for its own sake: the SDK, both coverage manifests and
-    // the docs all state 78, and a contract that quietly grows or shrinks should
-    // make those statements fail rather than become stale.
-    expect(contractOperationIds().length).toBe(78);
-    expect(generatedMethods().size).toBe(78);
+    // the docs all state 81, and a contract that quietly grows or shrinks should
+    // make those statements fail rather than become stale. Was 78 before Phase 3
+    // added get_ready, get_node_stats, get_collection_stats.
+    expect(contractOperationIds().length).toBe(81);
+    expect(generatedMethods().size).toBe(81);
   });
 
   it("declares one @request line per operation", () => {
-    expect(source.match(/@request /g)?.length).toBe(78);
+    expect(source.match(/@request /g)?.length).toBe(81);
   });
 
   it("targets the contract's method and path for every operation", () => {
@@ -60,7 +61,7 @@ describe("generated client", () => {
       method,
       path: p.replace(/\$?\{[^}]*\}/g, "{}"),
     }));
-    expect(declared.length).toBe(78);
+    expect(declared.length).toBe(81);
 
     const raw = readFileSync(path.join(SDK_ROOT, "../../api/openapi/valori-v1.yaml"), "utf8");
     const contractPairs = new Set<string>();

@@ -160,6 +160,7 @@ async fn standalone_and_cluster_private_routers_both_serve_metrics_only() {
     assert_eq!(resp.status(), StatusCode::OK);
 
     let other = cluster_router
+        .clone()
         .oneshot(
             Request::builder()
                 .method(Method::GET)
@@ -170,6 +171,23 @@ async fn standalone_and_cluster_private_routers_both_serve_metrics_only() {
         .await
         .unwrap();
     assert_eq!(other.status(), StatusCode::NOT_FOUND);
+
+    // Phase 3: the new readiness/statistics endpoints must not have leaked
+    // onto the private, unauthenticated metrics-only listener either.
+    for path in ["/ready", "/v1/stats"] {
+        let resp = cluster_router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(path)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND, "path: {path}");
+    }
 
     let engine = valori_node::engine::Engine::new(&valori_node::config::NodeConfig::default());
     let shared: valori_node::server::SharedEngine =

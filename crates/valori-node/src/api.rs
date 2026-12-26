@@ -1281,6 +1281,34 @@ pub struct StatsGraphCounts {
     pub edges: Option<usize>,
 }
 
+/// Phase 3 WP3.5 — storage accounting. Deliberately narrow: these are the
+/// only two fields in WP3.5's candidate list ("logical vector payload
+/// bytes", "metadata payload bytes") this data model can compute EXACTLY,
+/// in O(this collection's own record count) — summed in the same pass
+/// `records`/`graph.nodes` already walk, not a second traversal. Everything
+/// else in that list (graph storage, index storage, per-namespace physical
+/// database/WAL/snapshot storage) genuinely requires either a whole-database
+/// scan this phase's brief forbids, or a storage-layer redesign this phase's
+/// brief explicitly defers — see docs/OBSERVABILITY.md's statistics section.
+/// `physical_storage_bytes` is always `null`: WAL/snapshot artifacts are
+/// shared across every collection in the project, so there is no exact
+/// per-collection physical byte count to report, and this phase does not
+/// estimate one by proportional multiplication (explicitly forbidden —
+/// inaccurate across differing dimensions/metadata sizes/indexes/graph
+/// structure).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct StatsStorageInfo {
+    /// Exact: sum of `vector.len() * 4` (Q16.16 = 4 bytes/dimension) across
+    /// every live record in this collection.
+    pub logical_vector_bytes: u64,
+    /// Exact: sum of each live record's stored metadata length, in bytes.
+    pub metadata_bytes: u64,
+    /// Always `null` today — see this struct's own doc comment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub physical_storage_bytes: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct StatsIndexInfo {
@@ -1315,6 +1343,7 @@ pub struct CollectionStatsResponse {
     pub metric: Option<String>,
     pub graph: StatsGraphCounts,
     pub index: StatsIndexInfo,
+    pub storage: StatsStorageInfo,
     /// Not available from `CollectionRegistry` today (no timestamp field
     /// exists on it) — `null`, never a fabricated value. See
     /// docs/OBSERVABILITY.md's stats section.

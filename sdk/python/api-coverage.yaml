@@ -22,8 +22,8 @@ package: valori
 api_contract_version: "1.0"
 openapi_version: "3.1.0"
 contract: api/openapi/valori-v1.yaml
-total_operations: 78
-wrapped: 78
+total_operations: 81
+wrapped: 81
 generated_only: 0
 
 operations:
@@ -59,6 +59,9 @@ operations:
   list_collections:
     http: GET /v1/namespaces
     wrapper: client.collections.list
+  get_collection_stats:
+    http: GET /v1/namespaces/{name}/stats
+    wrapper: collection.stats
 
   # ── community ───────────────────────────────────────────────────
   community_detect:
@@ -166,9 +169,15 @@ operations:
   get_health:
     http: GET /health
     wrapper: client.meta.health
+  get_ready:
+    http: GET /ready
+    wrapper: client.meta.ready
   get_models_health:
     http: GET /v1/models/health
     wrapper: client.meta.models_health
+  get_node_stats:
+    http: GET /v1/stats
+    wrapper: client.meta.stats
   get_shard_routing:
     http: GET /v1/shard/routing
     wrapper: client.meta.shard_routing

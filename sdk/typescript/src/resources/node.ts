@@ -12,7 +12,7 @@ import type {
   TreeReceipt,
   VerifyClaimRequest,
 } from "../../generated/valori-api.js";
-import type { Transport, V1Data, HealthData } from "../transport.js";
+import type { Transport, V1Data, HealthData, ReadyData } from "../transport.js";
 
 const omitUndefined = <T extends object>(value: T): T =>
   Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
@@ -24,6 +24,11 @@ export class Meta {
   health(): Promise<HealthData<"getHealth">> {
     return this.t.call(() => this.t.api.health.getHealth(this.t.params()));
   }
+  /** `GET /ready`. Also unauthenticated. Whether this node can serve traffic
+   * right now — distinct from `health()`'s capacity snapshot. */
+  ready(): Promise<ReadyData<"getReady">> {
+    return this.t.call(() => this.t.api.ready.getReady(this.t.params()));
+  }
   /** `GET /v1/version`. */
   version(): Promise<V1Data<"getVersion">> {
     return this.t.call(() => this.t.api.v1.getVersion(this.t.params()));
@@ -31,6 +36,13 @@ export class Meta {
   /** `GET /v1/usage`. */
   usage(): Promise<V1Data<"getUsage">> {
     return this.t.call(() => this.t.api.v1.getUsage(this.t.params()));
+  }
+  /** `GET /v1/stats`. Node-wide statistics — requires an unrestricted
+   * (project-wide) identity; a collection-scoped key is rejected regardless
+   * of its scope tier. For one collection's statistics, see
+   * `Collection.stats`. */
+  stats(): Promise<V1Data<"getNodeStats">> {
+    return this.t.call(() => this.t.api.v1.getNodeStats(this.t.params()));
   }
   /** `GET /v1/models/health`. */
   modelsHealth(): Promise<V1Data<"getModelsHealth">> {

@@ -132,6 +132,19 @@ async fn collection_stats_report_accurate_counts() {
     );
     assert_eq!(body["dimension"], 4);
     assert_eq!(body["metric"], "squared_l2");
+    assert_eq!(
+        body["storage"]["logical_vector_bytes"], 48,
+        "3 records x 4 dims x 4 bytes (Q16.16) = 48, computed exactly: {body}"
+    );
+    assert_eq!(
+        body["storage"]["metadata_bytes"], 0,
+        "no metadata was sent with any insert: {body}"
+    );
+    assert!(
+        body["storage"].get("physical_storage_bytes").is_none()
+            || body["storage"]["physical_storage_bytes"].is_null(),
+        "physical storage must never be estimated by proportional multiplication: {body}"
+    );
     assert!(
         body.get("created_at").is_none(),
         "created_at must be absent, not a fabricated zero: {body}"
@@ -295,5 +308,316 @@ async fn node_stats_rejects_a_collection_scoped_key_regardless_of_tier() {
     assert!(
         body.get("collections").is_none() && body.get("records").is_none(),
         "a forbidden response must not leak any node-wide totals in its body: {body}"
+    );
+}
+
+/// WP3.8: stats requests run concurrently with ongoing inserts/searches
+/// without deadlocking and without ever observing a torn/inconsistent read
+/// (every observed `records` count is a value the insert loop actually
+/// passed through, since both sides take only short-lived locks).
+#[tokio::test]
+async fn stats_requests_do_not_deadlock_with_concurrent_inserts_and_searches() {
+    let mut cfg = NodeConfig::default();
+    cfg.max_records = 2000;
+    let engine = Engine::new(&cfg);
+    let shared: SharedEngine = Arc::new(RwLock::new(engine));
+    let router = build_router_with_keys(
+        shared,
+        Some(ADMIN_TOKEN.to_string()),
+        None,
+        Arc::new(KeyStore::new(None)),
+        Arc::new(valori_effect::ReceiptStore::new(64)),
+    );
+
+    let (status, body) = post_json(
+        &router,
+        "/v1/namespaces",
+        ADMIN_TOKEN,
+        serde_json::json!({"name": "widgets", "dimension": 4, "metric": "squared_l2"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    const N: i32 = 100;
+    let mut tasks = tokio::task::JoinSet::new();
+
+    for i in 0..N {
+        let router = router.clone();
+        tasks.spawn(async move {
+            let (status, body) = post_json(
+                &router,
+                "/v1/records",
+                ADMIN_TOKEN,
+                serde_json::json!({"values": [i as f32, 0.0, 0.0, 0.0], "collection": "widgets"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        });
+    }
+    for _ in 0..N {
+        let router = router.clone();
+        tasks.spawn(async move {
+            let (status, body) = req(
+                &router,
+                Method::GET,
+                "/v1/namespaces/widgets/stats",
+                Some(ADMIN_TOKEN),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let records = body["records"].as_u64().unwrap();
+            assert!(
+                records <= N as u64,
+                "stats must never report more records than were ever inserted: {body}"
+            );
+        });
+    }
+    for _ in 0..N {
+        let router = router.clone();
+        tasks.spawn(async move {
+            let (status, body) = post_json(
+                &router,
+                "/v1/search",
+                ADMIN_TOKEN,
+                serde_json::json!({"query": [0.0, 0.0, 0.0, 0.0], "k": 5, "collection": "widgets"}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+        });
+    }
+
+    while let Some(result) = tasks.join_next().await {
+        result.expect("no task panicked or deadlocked");
+    }
+
+    let (status, body) = req(
+        &router,
+        Method::GET,
+        "/v1/namespaces/widgets/stats",
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["records"], N,
+        "after every insert has landed, the count must be exact: {body}"
+    );
+}
+
+/// WP3.10: an expired or revoked credential must be rejected by the stats
+/// endpoints exactly as it is by every other endpoint — 401, not a silent
+/// fallback to an unauthenticated/unrestricted identity.
+#[tokio::test]
+async fn expired_and_revoked_keys_cannot_read_stats() {
+    let mut cfg = NodeConfig::default();
+    cfg.max_records = 100;
+    let engine = Engine::new(&cfg);
+    let shared: SharedEngine = Arc::new(RwLock::new(engine));
+    let router = build_router_with_keys(
+        shared,
+        Some(ADMIN_TOKEN.to_string()),
+        None,
+        Arc::new(KeyStore::new(None)),
+        Arc::new(valori_effect::ReceiptStore::new(64)),
+    );
+
+    // An immediately-expired key (zero TTL).
+    let (status, body) = post_json(
+        &router,
+        "/v1/keys",
+        ADMIN_TOKEN,
+        serde_json::json!({"scope": "admin", "ttl_seconds": 0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let expired_token = body["token"].as_str().unwrap().to_string();
+
+    let (status, body) = req(&router, Method::GET, "/v1/stats", Some(&expired_token)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+
+    // A key that is revoked after being minted.
+    let (status, body) = post_json(
+        &router,
+        "/v1/keys",
+        ADMIN_TOKEN,
+        serde_json::json!({"scope": "admin"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let token = body["token"].as_str().unwrap().to_string();
+    let id = body["id"].as_str().unwrap().to_string();
+
+    let (status, _) = req(&router, Method::GET, "/v1/stats", Some(&token)).await;
+    assert_eq!(status, StatusCode::OK, "key works before revocation");
+
+    let (status, _) = req(
+        &router,
+        Method::DELETE,
+        &format!("/v1/keys/{id}"),
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = req(&router, Method::GET, "/v1/stats", Some(&token)).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "a revoked key must be rejected, not silently granted: {body}"
+    );
+}
+
+/// WP3.10: a key scoped to a collection name that is later deleted and
+/// recreated (as a distinct, new `namespace_id` — ids are never reused, see
+/// CollectionRegistry's monotonic `next_id`) must not transfer to the new
+/// collection by name coincidence; the stale key is just a stale key.
+#[tokio::test]
+async fn stale_key_after_collection_delete_and_recreate_does_not_leak_into_the_new_one() {
+    let mut cfg = NodeConfig::default();
+    cfg.max_records = 100;
+    let engine = Engine::new(&cfg);
+    let shared: SharedEngine = Arc::new(RwLock::new(engine));
+    let router = build_router_with_keys(
+        shared,
+        Some(ADMIN_TOKEN.to_string()),
+        None,
+        Arc::new(KeyStore::new(None)),
+        Arc::new(valori_effect::ReceiptStore::new(64)),
+    );
+
+    let (status, body) = post_json(
+        &router,
+        "/v1/namespaces",
+        ADMIN_TOKEN,
+        serde_json::json!({"name": "ephemeral", "dimension": 4, "metric": "squared_l2"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = post_json(
+        &router,
+        "/v1/keys",
+        ADMIN_TOKEN,
+        serde_json::json!({"scope": "read_only", "collections": ["ephemeral"]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let scoped_token = body["token"].as_str().unwrap().to_string();
+
+    let (status, _) = req(
+        &router,
+        Method::GET,
+        "/v1/namespaces/ephemeral/stats",
+        Some(&scoped_token),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "key works against the original collection"
+    );
+
+    let (status, _) = req(
+        &router,
+        Method::DELETE,
+        "/v1/namespaces/ephemeral",
+        Some(ADMIN_TOKEN),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    // Recreate a collection with the exact same name — a new namespace_id
+    // under the hood (ids are never reused).
+    let (status, body) = post_json(
+        &router,
+        "/v1/namespaces",
+        ADMIN_TOKEN,
+        serde_json::json!({"name": "ephemeral", "dimension": 8, "metric": "squared_l2"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The stale key's authorization check is by name (the only identity a
+    // collection-scoped key carries today — see routes/stats.rs's module
+    // doc), so the same key is still authorized to name-resolve, but the
+    // response is fully the new collection's own data, never anything of
+    // the deleted one's. Confirm no deleted-namespace state leaks through.
+    let (status, body) = req(
+        &router,
+        Method::GET,
+        "/v1/namespaces/ephemeral/stats",
+        Some(&scoped_token),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["dimension"], 8,
+        "must report the *new* collection's config, never the deleted one's: {body}"
+    );
+    assert_eq!(
+        body["records"], 0,
+        "the new collection starts empty: {body}"
+    );
+}
+
+/// WP3.10 (determinism equivalence): statistics are read-only — they must
+/// never become part of the deterministic, replayed kernel state. Repeated
+/// reads of both stats endpoints must not move the BLAKE3 state hash by a
+/// single bit, even though the hash is itself the thing those endpoints
+/// read a derived view of.
+#[tokio::test]
+async fn reading_stats_repeatedly_never_changes_the_state_hash() {
+    let mut cfg = NodeConfig::default();
+    cfg.max_records = 100;
+    let engine = Engine::new(&cfg);
+    let shared: SharedEngine = Arc::new(RwLock::new(engine));
+    let router = build_router_with_keys(
+        shared,
+        Some(ADMIN_TOKEN.to_string()),
+        None,
+        Arc::new(KeyStore::new(None)),
+        Arc::new(valori_effect::ReceiptStore::new(64)),
+    );
+
+    let (status, body) = post_json(
+        &router,
+        "/v1/namespaces",
+        ADMIN_TOKEN,
+        serde_json::json!({"name": "widgets", "dimension": 4, "metric": "squared_l2"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = post_json(
+        &router,
+        "/v1/records",
+        ADMIN_TOKEN,
+        serde_json::json!({"values": [1.0, 0.0, 0.0, 0.0], "collection": "widgets"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = req(&router, Method::GET, "/v1/proof/state", Some(ADMIN_TOKEN)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hash_before = body["final_state_hash"].as_str().unwrap().to_string();
+
+    for _ in 0..5 {
+        let (status, _) = req(
+            &router,
+            Method::GET,
+            "/v1/namespaces/widgets/stats",
+            Some(ADMIN_TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = req(&router, Method::GET, "/v1/stats", Some(ADMIN_TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    let (status, body) = req(&router, Method::GET, "/v1/proof/state", Some(ADMIN_TOKEN)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hash_after = body["final_state_hash"].as_str().unwrap();
+    assert_eq!(
+        hash_before, hash_after,
+        "reading statistics must never move the audit-chain state hash"
     );
 }

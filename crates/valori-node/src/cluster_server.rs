@@ -4087,12 +4087,22 @@ impl crate::routes::stats::StatsOps for DataPlaneState {
         &self,
         namespace_id: u16,
     ) -> crate::routes::stats::CollectionStatsData {
-        let (records, graph_nodes) = self
+        let (records, graph_nodes, logical_vector_bytes, metadata_bytes) = self
             .sm
             .with_state(|s| {
+                let mut records = 0usize;
+                let mut vector_bytes = 0u64;
+                let mut meta_bytes = 0u64;
+                for rec in s.iter_records_in_ns(namespace_id) {
+                    records += 1;
+                    vector_bytes += (rec.vector.len() as u64) * 4;
+                    meta_bytes += rec.metadata.as_ref().map(|m| m.len() as u64).unwrap_or(0);
+                }
                 (
-                    s.iter_records_in_ns(namespace_id).count(),
+                    records,
                     s.node_count_in_ns(namespace_id),
+                    vector_bytes,
+                    meta_bytes,
                 )
             })
             .await;
@@ -4106,6 +4116,8 @@ impl crate::routes::stats::StatsOps for DataPlaneState {
             dimension: config.map(|c| c.dim),
             metric: config.map(|c| c.metric.as_str().to_string()),
             graph_nodes,
+            logical_vector_bytes,
+            metadata_bytes,
             index_type: desired_index.map(|k| k.as_str().to_string()),
             index_ready: index_state.active_generation.is_some(),
         }
