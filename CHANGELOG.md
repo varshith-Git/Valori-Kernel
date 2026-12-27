@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Monitoring — dashboard design refinement (Phase 4.5)
+
+- **Fixed**: a Grafana coloring bug where a cluster-only metric's "not applicable in standalone mode"
+  message inherited a `red@null` threshold step, rendering a correct, expected state in misleading red.
+  Fixed dashboard-wide with explicit `special` value mappings that carry their own neutral grey color.
+- **Fixed**: several "should be 0" failure-counter panels (WAL write/fsync, replay, index-build failures)
+  rendered Grafana's generic "No data" instead of a measured, actionable "0" when healthy. Fixed with a
+  deliberately scoped `vector(0)` fallback guarded by `up{job="valori"}` — applied only to counters where
+  zero is a legitimate default, never to mode-dependent metrics, and never masking a real scrape outage.
+- **Changed**: removed the large introductory text banner from all 6 dashboards; the same content now
+  lives in each dashboard's `description` field and existing per-panel tooltips. Reflowed every dashboard
+  onto a 24-column grid (4-up stat rows, 2-up time-series rows) and shortened panel titles/legends.
+- **Changed**: the Cluster dashboard's repeated "not applicable in standalone mode" panels are now preceded
+  by a single mode-indicator panel, and every panel below reads a consistent neutral grey instead of mixed
+  threshold colors.
+- **Added**: native Grafana dashboard-link navigation between all 6 dashboards; Overview is now Grafana's
+  default home dashboard (`GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH`).
+- **Added**: `scripts/monitoring-workload.sh` — a reusable, isolated synthetic-traffic generator (vector
+  insert/search/delete, graph node/edge/traversal, GraphRAG) used to root-cause the Graph Engine
+  dashboard's previously-empty panels (confirmed: no prior graph traffic had ever succeeded, not a metrics
+  or instrumentation bug) and to produce the active-state screenshots for this phase.
+- **Fixed**: the monitoring quickstart's `cp .env.example .env` could silently overwrite an operator's
+  existing `.env`; changed to `cp -n` (no-clobber) in `docker-compose.yml`, `README.md`, and
+  `docs/MONITORING.md`.
+- **Fixed**: `docs/OBSERVABILITY.md`'s stale "Phase 4 prerequisites" item 10 now reflects that the
+  dashboards/Compose profile/Grafana/alert rules shipped in Phase 4.
+- See `docs/phases/phase-4.5-dashboard-design.md` for full scope, findings, and validation evidence.
+
 ### Monitoring — Prometheus + Grafana OSS profile (Phase 4, WP4.1–WP4.18)
 
 - **Added**: optional `docker compose --profile monitoring` profile wiring Prometheus and Grafana OSS on
