@@ -1,0 +1,133 @@
+{
+  "uid": "valori-graph-engine",
+  "title": "Valori / Graph Engine",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 100,
+      "type": "text",
+      "title": "No periodic full-graph scans",
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "Every panel here reads a counter/histogram already incremented by a real request — nothing on this dashboard triggers a background scan of the graph. `valori_nodes_live`/`valori_edges_live` (capacity panel below) are refreshed only as a side effect of an actual `/health` or `/metrics` scrape, standalone only — there is no node/edge count gauge in cluster mode, and this dashboard does not invent one."
+      }
+    },
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "Node create ops/sec",
+      "description": "rate(valori_graph_node_create_total[5m]) (unlabeled — undocumented HELP text, a pre-existing gap, not introduced this phase).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 3 },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [{ "expr": "rate(valori_graph_node_create_total[5m])", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Edge create ops/sec",
+      "description": "rate(valori_graph_edge_create_total[5m]).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 3 },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [{ "expr": "rate(valori_graph_edge_create_total[5m])", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Traversal / query requests per sec",
+      "description": "rate(valori_graph_operations_total{operation=\"traversal\"}[5m]), by outcome.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 3 },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [{ "expr": "sum by (outcome) (rate(valori_graph_operations_total{operation=\"traversal\"}[5m]))", "refId": "A", "legendFormat": "{{outcome}}" }]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Traversal duration (HTTP handler) — P50/P95/P99",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 11 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_graph_operation_duration_seconds_bucket{operation=\"traversal\"}[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_graph_operation_duration_seconds_bucket{operation=\"traversal\"}[5m])))", "refId": "B", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(valori_graph_operation_duration_seconds_bucket{operation=\"traversal\"}[5m])))", "refId": "C", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "GraphRAG requests / sec",
+      "description": "rate(valori_graphrag_total[5m]) and rate(valori_graphrag_no_graph_seed[5m]) — both unlabeled, pre-existing. One GraphRAG request increments only this counter, never also the vector-search or graph-traversal counters, since GraphRAG calls kernel methods directly rather than through those HTTP handlers.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 11 },
+      "fieldConfig": { "defaults": { "unit": "ops" } },
+      "targets": [
+        { "expr": "rate(valori_graphrag_total[5m])", "refId": "A", "legendFormat": "total requests" },
+        { "expr": "rate(valori_graphrag_no_graph_seed[5m])", "refId": "B", "legendFormat": "no graph seed found" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "GraphRAG seed / expanded counts (average)",
+      "description": "valori_graphrag_seed_count / _expanded_nodes / _expanded_edges render as Prometheus SUMMARY type, not histogram (never added to telemetry.rs's bucket configuration — a real, pre-existing gap). histogram_quantile() does not work on these at all; this panel uses the summary's own _sum/_count for an average only, never a fabricated quantile.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        { "expr": "rate(valori_graphrag_seed_count_sum[5m]) / rate(valori_graphrag_seed_count_count[5m])", "refId": "A", "legendFormat": "avg seed count" },
+        { "expr": "rate(valori_graphrag_expanded_nodes_sum[5m]) / rate(valori_graphrag_expanded_nodes_count[5m])", "refId": "B", "legendFormat": "avg expanded nodes" },
+        { "expr": "rate(valori_graphrag_expanded_edges_sum[5m]) / rate(valori_graphrag_expanded_edges_count[5m])", "refId": "C", "legendFormat": "avg expanded edges" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Graph operation failure rate by operation",
+      "description": "error / (error+success), by operation ∈ {node_create, edge_create, node_delete, traversal}.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 } },
+      "targets": [
+        { "expr": "sum by (operation) (rate(valori_graph_operations_total{outcome=\"error\"}[5m])) / sum by (operation) (rate(valori_graph_operations_total[5m]))", "refId": "A", "legendFormat": "{{operation}}" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Traversal result counts — nodes & edges returned (P95)",
+      "description": "valori_graph_traversal_nodes / _edges — real COUNT_BUCKETS histograms, value = the already-budgeted result set a traversal returned. NOT a 'nodes visited before truncation' count — no such counter exists (see docs/METRICS_INVENTORY.md and docs/OBSERVABILITY.md's graph_metrics.rs note).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_graph_traversal_nodes_bucket[5m])))", "refId": "A", "legendFormat": "nodes p95" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_graph_traversal_edges_bucket[5m])))", "refId": "B", "legendFormat": "edges p95" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Graph capacity (standalone only)",
+      "description": "valori_nodes_live/capacity, valori_edges_live/capacity — absent entirely in cluster mode, not zero. No fabricated gauge is substituted.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not exported in cluster mode" } },
+      "targets": [
+        { "expr": "valori_nodes_live", "refId": "A", "legendFormat": "nodes live" },
+        { "expr": "valori_nodes_capacity", "refId": "B", "legendFormat": "nodes capacity" },
+        { "expr": "valori_edges_live", "refId": "C", "legendFormat": "edges live" },
+        { "expr": "valori_edges_capacity", "refId": "D", "legendFormat": "edges capacity" }
+      ]
+    }
+  ]
+}

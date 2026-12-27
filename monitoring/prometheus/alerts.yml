@@ -1,0 +1,159 @@
+# Valori — conservative initial alert rules (Phase 4 WP4.13).
+# Copyright (c) 2025 Varshith Gudur. Dual-licensed under MIT OR Apache-2.0.
+#
+# Every expression below queries a metric confirmed present in
+# docs/METRICS_INVENTORY.md — none is invented. Cluster-only and
+# standalone-only metrics (valori_raft_*, valori_record_fill_ratio) simply
+# never match when that mode isn't in use, so these rules never false-fire
+# just because an optional feature is disabled — a query against an absent
+# series returns no vectors, not a false "0", so no alert can fire from it.
+#
+# External notification delivery (Alertmanager, Slack, PagerDuty, email) is
+# intentionally NOT configured anywhere in this repository — these are
+# alerting *rules* only, visible in Prometheus's own Alerts UI and queryable
+# via the API; wiring a receiver is an explicit, separate operator choice.
+#
+# Validate with:
+#   promtool check rules monitoring/prometheus/alerts.yml
+#   promtool test rules monitoring/prometheus/alert_rules_test.yml
+
+groups:
+  - name: valori.availability
+    rules:
+      - alert: ValoriScrapeTargetDown
+        expr: up{job="valori"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Prometheus cannot scrape the Valori node"
+          description: >-
+            The valori target has been unreachable for over a minute. This means
+            monitoring has lost visibility — it does NOT by itself mean the
+            database is down (see docs/MONITORING.md's "scrape availability is
+            not database readiness" note). Check: is the valori container
+            running (`docker compose ps`)? Is VALORI_BIND correct? Did the
+            container's healthcheck already mark it unhealthy?
+
+  - name: valori.durability
+    rules:
+      - alert: ValoriWalWriteFailures
+        expr: increase(valori_wal_write_failures_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "WAL append failure on Valori"
+          description: >-
+            {{ $value }} WAL write failure(s) in the last 5 minutes. This is a
+            durability-affecting error on the write-before-fsync path — check
+            disk space and filesystem health on the volume backing
+            VALORI_EVENT_LOG_PATH/VALORI_WAL_PATH immediately.
+      - alert: ValoriWalFsyncFailures
+        expr: increase(valori_wal_fsync_failures_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "fsync(2) failure on Valori's WAL"
+          description: >-
+            {{ $value }} fsync failure(s) in the last 5 minutes — an
+            acknowledged write may not actually be durable. Check disk health
+            and available space on the data volume.
+      - alert: ValoriReplayFailures
+        expr: increase(valori_replay_failures_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Event-log replay failed on Valori"
+          description: >-
+            A recovery/replay attempt failed (malformed log, chain break, or a
+            rejected event). This fires only on startup/recovery — check the
+            container's logs for the specific replay error before restarting
+            again, since a repeated failed replay can indicate real log
+            corruption, not a transient issue.
+
+  - name: valori.capacity
+    rules:
+      - alert: ValoriRecordCapacityHigh
+        expr: valori_record_fill_ratio > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Valori record store above 90% capacity"
+          description: >-
+            Live records are at {{ $value | humanizePercentage }} of
+            VALORI_MAX_RECORDS. Inserts will start failing at 100%. Standalone
+            only — this metric is not emitted in cluster mode (see
+            docs/METRICS_INVENTORY.md).
+
+  - name: valori.http
+    rules:
+      - alert: ValoriElevatedServerErrorRate
+        # Minimum-traffic guard: only evaluates once there's at least 1 req/s
+        # of total traffic, so an idle dev instance never trips this on a
+        # single stray 500 response — a sustained RATE is what matters.
+        expr: >-
+          (
+            sum(rate(valori_http_requests_total{status_class="5xx"}[5m]))
+            /
+            sum(rate(valori_http_requests_total[5m]))
+          ) > 0.05
+          and
+          sum(rate(valori_http_requests_total[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Valori 5xx rate above 5% of traffic"
+          description: >-
+            Server error rate has been above 5% for 5 minutes with meaningful
+            traffic volume. Check recent deploys, disk space, and capacity
+            fill ratios.
+      - alert: ValoriElevatedRequestLatency
+        expr: >-
+          histogram_quantile(
+            0.99,
+            sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m]))
+          ) > 1
+          and
+          sum(rate(valori_http_requests_total[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Valori P99 request latency above 1s"
+          description: >-
+            P99 HTTP latency across all routes has been above 1 second for 5
+            minutes with meaningful traffic. 1s is a conservative OSS default,
+            not a tuned SLO — adjust to your own workload's expected latency.
+
+  - name: valori.cluster
+    rules:
+      - alert: ValoriClusterNoLeader
+        # Absent in standalone mode (the metric simply doesn't exist there),
+        # so this cannot false-fire on a single-node OSS deployment.
+        expr: valori_raft_current_leader == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Valori cluster has no visible leader"
+          description: >-
+            This node has seen no Raft leader for over a minute. Writes will
+            be rejected cluster-wide until a leader is elected. Only fires in
+            cluster mode — this metric is not emitted by a standalone node.
+      - alert: ValoriClusterStateHashDivergence
+        expr: valori_raft_state_hash_match == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Valori cluster replicas disagree on state hash"
+          description: >-
+            This node's BLAKE3 state hash does not match at least one peer's —
+            a determinism or replication bug, or a node recovering from a
+            crash. Needs investigation before trusting reads from the
+            divergent node(s).

@@ -1,0 +1,168 @@
+{
+  "uid": "valori-overview",
+  "title": "Valori / Overview",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 100,
+      "type": "text",
+      "title": "Scrape availability ≠ database readiness",
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "A successful Prometheus scrape (the panel to the right) means this node answered `/metrics` — it does **not** mean the database is ready to serve customer requests. Readiness (`GET /ready`) is a separate, unauthenticated JSON endpoint with no Prometheus metric behind it today; poll it directly, or watch its 2xx/5xx status in the `valori_http_requests_total{route=\"/ready\"}` series below if your load balancer calls it regularly."
+      }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Scrape target up",
+      "description": "up{job=\"valori\"} — 1 when Prometheus's last scrape of this node succeeded. See the text panel above: this is NOT the same as database readiness.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 3 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "UP", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "up{job=\"valori\"}", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "In-flight requests",
+      "description": "valori_http_requests_in_flight — requests currently being handled.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 3 },
+      "fieldConfig": { "defaults": { "unit": "short" } },
+      "targets": [{ "expr": "valori_http_requests_in_flight", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Active collections",
+      "description": "valori_collections. Standalone only — absent in cluster mode (no panel substitute exists; see docs/METRICS_INVENTORY.md). Note this gauge is registry-size+1 by a pre-existing convention, one higher than GET /v1/stats's own collections field for the same node.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 3 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not exported in cluster mode" } },
+      "targets": [{ "expr": "valori_collections", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "gauge",
+      "title": "Record capacity used",
+      "description": "valori_record_fill_ratio. Standalone only.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 3 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "noValue": "not exported in cluster mode",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 0.75 }, { "color": "red", "value": 0.9 }] }
+        }
+      },
+      "targets": [{ "expr": "valori_record_fill_ratio", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Live records",
+      "description": "valori_records_live / valori_records_capacity. Standalone only.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 3 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not exported in cluster mode" } },
+      "targets": [{ "expr": "valori_records_live", "refId": "A", "legendFormat": "live" }, { "expr": "valori_records_capacity", "refId": "B", "legendFormat": "capacity" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "WAL failures (should be 0)",
+      "description": "increase(valori_wal_write_failures_total[1h]) + increase(valori_wal_fsync_failures_total[1h]). Any nonzero value is a real durability problem.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 3 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "increase(valori_wal_write_failures_total[1h]) + increase(valori_wal_fsync_failures_total[1h])", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Request rate by route",
+      "description": "sum by (route) (rate(valori_http_requests_total[5m])). Excludes /metrics and /health (monitoring traffic, not database traffic).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 7 },
+      "fieldConfig": { "defaults": { "unit": "reqps" } },
+      "targets": [{ "expr": "sum by (route) (rate(valori_http_requests_total[5m]))", "refId": "A", "legendFormat": "{{route}}" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Error rate (5xx / total)",
+      "description": "Only meaningful once there is real traffic — an idle instance correctly shows no data, not 0%, since the denominator is also 0.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 7 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "max": 1, "min": 0 } },
+      "targets": [{ "expr": "sum(rate(valori_http_requests_total{status_class=\"5xx\"}[5m])) / sum(rate(valori_http_requests_total[5m]))", "refId": "A", "legendFormat": "5xx ratio" }]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Request latency — P50 / P95 / P99",
+      "description": "histogram_quantile over valori_http_request_duration_seconds_bucket, aggregated across all routes. This panel needs traffic (any request) before it shows data.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 15 },
+      "fieldConfig": { "defaults": { "unit": "s" } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "B", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "C", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Process memory (RSS)",
+      "description": "valori_process_memory_rss_bytes — this process only, refreshed every 10s.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 15 },
+      "fieldConfig": { "defaults": { "unit": "bytes" } },
+      "targets": [{ "expr": "valori_process_memory_rss_bytes", "refId": "A" }]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Process CPU (% of one core)",
+      "description": "valori_process_cpu_percent. Can exceed 100% under multi-threaded load — that is expected, not a bug.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 23 },
+      "fieldConfig": { "defaults": { "unit": "percent" } },
+      "targets": [{ "expr": "valori_process_cpu_percent", "refId": "A" }]
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Last known snapshot size",
+      "description": "valori_snapshot_size_bytes — only updates after a successful snapshot write. In cluster mode this reflects only an object-store upload, if any has run; cluster-mode durability is otherwise Raft's own log compaction, not a single stat-able file. No timestamp of 'when' is exported — see docs/OBSERVABILITY.md.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "noValue": "no snapshot written yet" } },
+      "targets": [{ "expr": "valori_snapshot_size_bytes", "refId": "A" }]
+    }
+  ]
+}

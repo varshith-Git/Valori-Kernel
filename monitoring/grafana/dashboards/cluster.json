@@ -1,0 +1,150 @@
+{
+  "uid": "valori-cluster",
+  "title": "Valori / Cluster",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 100,
+      "type": "text",
+      "title": "Only meaningful in cluster mode",
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
+      "options": {
+        "mode": "markdown",
+        "content": "Every panel on this dashboard queries a Raft/cluster-only metric. **On a standalone deployment every panel here will show no data — that is correct, not a monitoring failure**, since standalone mode never emits these series at all (confirmed in `docs/METRICS_INVENTORY.md`, not assumed). This phase's own test coverage for cluster behavior is **single-node Raft only** (`bootstrap_cluster`, self-elected leader) — no multi-node (3+) replication or failover scenario has been exercised in this repository's own test suite; do not read a healthy-looking single-node cluster dashboard as validation of real multi-node failover. See `docs/OBSERVABILITY.md`'s Phase 4 prerequisites."
+      }
+    },
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Current Raft term",
+      "description": "valori_raft_term.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
+      "targets": [{ "expr": "valori_raft_term", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Is leader",
+      "description": "valori_raft_is_leader (0/1, this node).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "not applicable in standalone mode",
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "LEADER", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "follower", "color": "blue" } } }
+          ]
+        }
+      },
+      "targets": [{ "expr": "valori_raft_is_leader", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Current leader (node id, 0=none)",
+      "description": "valori_raft_current_leader.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "not applicable in standalone mode",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "valori_raft_current_leader", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "State hash match",
+      "description": "valori_raft_state_hash_match — 1 when all reachable peers agree, 0 on divergence. Refreshed every VALORI_STATE_HASH_CHECK_SECS (default 30s).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "not applicable in standalone mode",
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "MATCH", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "DIVERGED", "color": "red" } } }
+          ]
+        }
+      },
+      "targets": [{ "expr": "valori_raft_state_hash_match", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Leadership changes (1h)",
+      "description": "changes(valori_raft_current_leader[1h]) — the number of times this gauge's value changed, used as a derived 'leadership changes' signal since there is no dedicated counter for it.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
+      "targets": [{ "expr": "changes(valori_raft_current_leader[1h])", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Raft snapshot index",
+      "description": "valori_raft_snapshot_index — log index covered by the most recent OpenRaft-internal snapshot (independent of /v1/snapshot/save — see docs/OBSERVABILITY.md's Architecture investigations §A).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
+      "targets": [{ "expr": "valori_raft_snapshot_index", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Replication backlog (last log index − last applied index)",
+      "description": "valori_raft_last_log_index - valori_raft_last_applied_index. A sustained, growing gap means this node is falling behind — the readiness gate (GET /ready) gates traffic on exactly this kind of catch-up state.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
+      "targets": [{ "expr": "valori_raft_last_log_index - valori_raft_last_applied_index", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Cluster ANN builds — started / completed / failed per sec",
+      "description": "rate(valori_cluster_ann_build_{started,completed,failed}_total[5m]), by collection (numeric namespace_id) and index_type.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "not applicable in standalone mode" } },
+      "targets": [
+        { "expr": "rate(valori_cluster_ann_build_started_total[5m])", "refId": "A", "legendFormat": "started ns{{collection}}/{{index_type}}" },
+        { "expr": "rate(valori_cluster_ann_build_completed_total[5m])", "refId": "B", "legendFormat": "completed ns{{collection}}/{{index_type}}" },
+        { "expr": "rate(valori_cluster_ann_build_failed_total[5m])", "refId": "C", "legendFormat": "failed ns{{collection}}/{{index_type}}" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Cluster ANN build duration — P95, by collection",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 17 },
+      "fieldConfig": { "defaults": { "unit": "s", "noValue": "not applicable in standalone mode" } },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le,collection) (rate(valori_cluster_ann_build_duration_seconds_bucket[5m])))", "refId": "A", "legendFormat": "ns{{collection}}" }]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "ANN search fallback rate, by collection",
+      "description": "rate(valori_cluster_ann_search_fallback_total[5m]) — searches that fell back to brute-force because no ANN index was active for that collection.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 17 },
+      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "not applicable in standalone mode" } },
+      "targets": [{ "expr": "rate(valori_cluster_ann_search_fallback_total[5m])", "refId": "A", "legendFormat": "ns{{collection}}" }]
+    }
+  ]
+}

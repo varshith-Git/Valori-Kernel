@@ -1,0 +1,317 @@
+# Valori — alert rule tests (Phase 4 WP4.13).
+# Copyright (c) 2025 Varshith Gudur. Dual-licensed under MIT OR Apache-2.0.
+#
+# Run with: promtool test rules monitoring/prometheus/alert_rules_test.yml
+#
+# Covers, per WP4.13's explicit requirement, healthy / unhealthy / idle /
+# missing-data conditions for the rules most worth testing mechanically
+# (the ones with real arithmetic — a min-traffic guard, a ratio, a
+# quantile). The pure `== 0` / `> 0` rules (ValoriScrapeTargetDown,
+# ValoriWalWriteFailures, etc.) are deliberately simple enough that a unit
+# test would mostly restate the expression; they're exercised implicitly by
+# the idle-series absence cases below instead.
+
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ── Idle database: no traffic, no alert ──────────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="valori"}'
+        values: "1x10"
+      - series: 'valori_http_requests_total{status_class="2xx"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriScrapeTargetDown
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ValoriElevatedServerErrorRate
+        exp_alerts: []
+
+  # ── Healthy traffic, no errors: no alert even though traffic is real ─────
+  - interval: 1m
+    input_series:
+      - series: 'valori_http_requests_total{status_class="2xx"}'
+        values: "0+120x10" # 120 req/min = 2 req/s sustained
+      - series: 'valori_http_requests_total{status_class="5xx"}'
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriElevatedServerErrorRate
+        exp_alerts: []
+
+  # ── Unhealthy: scrape target down for over a minute ───────────────────────
+  - interval: 1m
+    input_series:
+      - series: 'up{job="valori"}'
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ValoriScrapeTargetDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: ValoriScrapeTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: valori
+            exp_annotations:
+              summary: "Prometheus cannot scrape the Valori node"
+              description: >-
+                The valori target has been unreachable for over a minute. This means
+                monitoring has lost visibility — it does NOT by itself mean the
+                database is down (see docs/MONITORING.md's "scrape availability is
+                not database readiness" note). Check: is the valori container
+                running (`docker compose ps`)? Is VALORI_BIND correct? Did the
+                container's healthcheck already mark it unhealthy?
+
+  # ── Unhealthy: sustained high error rate with real traffic ────────────────
+  - interval: 1m
+    input_series:
+      - series: 'valori_http_requests_total{status_class="2xx"}'
+        values: "0+60x10" # 1 req/s success
+      - series: 'valori_http_requests_total{status_class="5xx"}'
+        values: "0+10x10" # ~0.17 req/s error -> ~14% error rate, above 5%
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriElevatedServerErrorRate
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Valori 5xx rate above 5% of traffic"
+              description: >-
+                Server error rate has been above 5% for 5 minutes with meaningful
+                traffic volume. Check recent deploys, disk space, and capacity
+                fill ratios.
+
+  # ── Missing data: error-rate alert never fires on an absent series ────────
+  - interval: 1m
+    input_series:
+      - series: 'valori_process_memory_rss_bytes'
+        values: "1000000x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriElevatedServerErrorRate
+        exp_alerts: []
+
+  # ── Capacity: healthy below threshold, unhealthy above it ─────────────────
+  - interval: 1m
+    input_series:
+      - series: "valori_record_fill_ratio"
+        values: "0.5x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriRecordCapacityHigh
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: "valori_record_fill_ratio"
+        values: "0.95x10"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValoriRecordCapacityHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Valori record store above 90% capacity"
+              description: >-
+                Live records are at 95% of
+                VALORI_MAX_RECORDS. Inserts will start failing at 100%. Standalone
+                only — this metric is not emitted in cluster mode (see
+                docs/METRICS_INVENTORY.md).
+
+  # ── Cluster rules never fire when the metric is simply absent (standalone) ─
+  - interval: 1m
+    input_series:
+      - series: "valori_node_up"
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriClusterNoLeader
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ValoriClusterStateHashDivergence
+        exp_alerts: []
+
+  # ── Cluster: unhealthy, no leader ──────────────────────────────────────────
+  - interval: 1m
+    input_series:
+      - series: "valori_raft_current_leader"
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValoriClusterNoLeader
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Valori cluster has no visible leader"
+              description: >-
+                This node has seen no Raft leader for over a minute. Writes will
+                be rejected cluster-wide until a leader is elected. Only fires in
+                cluster mode — this metric is not emitted by a standalone node.
+
+  # ── Cluster: healthy state-hash agreement vs. divergence ──────────────────
+  - interval: 1m
+    input_series:
+      - series: "valori_raft_state_hash_match"
+        values: "1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriClusterStateHashDivergence
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: "valori_raft_state_hash_match"
+        values: "1 1 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValoriClusterStateHashDivergence
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Valori cluster replicas disagree on state hash"
+              description: >-
+                This node's BLAKE3 state hash does not match at least one peer's —
+                a determinism or replication bug, or a node recovering from a
+                crash. Needs investigation before trusting reads from the
+                divergent node(s).
+
+  # ── Durability: WAL/replay failure counters — idle vs. unhealthy ──────────
+  - interval: 1m
+    input_series:
+      - series: "valori_wal_write_failures_total"
+        values: "0x10"
+      - series: "valori_wal_fsync_failures_total"
+        values: "0x10"
+      - series: "valori_replay_failures_total"
+        values: "0x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriWalWriteFailures
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ValoriWalFsyncFailures
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ValoriReplayFailures
+        exp_alerts: []
+  - interval: 1m
+    input_series:
+      - series: "valori_wal_write_failures_total"
+        values: "0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValoriWalWriteFailures
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "WAL append failure on Valori"
+              description: >-
+                1 WAL write failure(s) in the last 5 minutes. This is a
+                durability-affecting error on the write-before-fsync path — check
+                disk space and filesystem health on the volume backing
+                VALORI_EVENT_LOG_PATH/VALORI_WAL_PATH immediately.
+  - interval: 1m
+    input_series:
+      - series: "valori_wal_fsync_failures_total"
+        values: "0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValoriWalFsyncFailures
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "fsync(2) failure on Valori's WAL"
+              description: >-
+                1 fsync failure(s) in the last 5 minutes — an
+                acknowledged write may not actually be durable. Check disk health
+                and available space on the data volume.
+  - interval: 1m
+    input_series:
+      - series: "valori_replay_failures_total"
+        values: "0 0 1 1 1 1"
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ValoriReplayFailures
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+            exp_annotations:
+              summary: "Event-log replay failed on Valori"
+              description: >-
+                A recovery/replay attempt failed (malformed log, chain break, or a
+                rejected event). This fires only on startup/recovery — check the
+                container's logs for the specific replay error before restarting
+                again, since a repeated failed replay can indicate real log
+                corruption, not a transient issue.
+
+  # ── Latency: fast P99 (healthy) vs. sustained slow P99 (unhealthy) ────────
+  # Two buckets only (+Inf implicit): le="0.5" catches the fast case, nothing
+  # catches the slow case until +Inf, pushing P99 above the 1s threshold.
+  - interval: 1m
+    input_series:
+      - series: 'valori_http_request_duration_seconds_bucket{le="0.5"}'
+        values: "0+120x10"
+      - series: 'valori_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: "0+120x10"
+      - series: 'valori_http_requests_total{status_class="2xx"}'
+        values: "0+120x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriElevatedRequestLatency
+        exp_alerts: []
+  # Uses the real production bucket ladder's boundaries around 1s (see
+  # telemetry.rs's DURATION_BUCKETS) rather than a single le="0.5"/le="+Inf"
+  # pair: histogram_quantile cannot interpolate past the last finite bucket,
+  # so a quantile that would fall in le="+Inf" is reported at the previous
+  # finite boundary instead (0.5 here) — never actually exceeding 1s. A
+  # middle bucket (le="2.5") where nearly all the slow mass actually lands
+  # is what lets the interpolated P99 genuinely cross the 1s threshold.
+  - interval: 1m
+    input_series:
+      - series: 'valori_http_request_duration_seconds_bucket{le="0.5"}'
+        values: "0+1x10"
+      - series: 'valori_http_request_duration_seconds_bucket{le="1.0"}'
+        values: "0+1x10"
+      - series: 'valori_http_request_duration_seconds_bucket{le="2.5"}'
+        values: "0+90x10"
+      - series: 'valori_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: "0+90x10"
+      - series: 'valori_http_requests_total{status_class="2xx"}'
+        values: "0+90x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriElevatedRequestLatency
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+            exp_annotations:
+              summary: "Valori P99 request latency above 1s"
+              description: >-
+                P99 HTTP latency across all routes has been above 1 second for 5
+                minutes with meaningful traffic. 1s is a conservative OSS default,
+                not a tuned SLO — adjust to your own workload's expected latency.
+  # Slow buckets present but traffic below the 1 req/s minimum-traffic guard —
+  # must not fire regardless of how bad the (statistically meaningless) P99 is.
+  - interval: 1m
+    input_series:
+      - series: 'valori_http_request_duration_seconds_bucket{le="0.5"}'
+        values: "0x10"
+      - series: 'valori_http_request_duration_seconds_bucket{le="+Inf"}'
+        values: "0+1x10"
+      - series: 'valori_http_requests_total{status_class="2xx"}'
+        values: "0+1x10"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ValoriElevatedRequestLatency
+        exp_alerts: []

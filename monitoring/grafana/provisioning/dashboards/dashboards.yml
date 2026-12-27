@@ -1,0 +1,24 @@
+# Valori — Grafana dashboard provisioning (Phase 4 WP4.4).
+# Copyright (c) 2025 Varshith Gudur. Dual-licensed under MIT OR Apache-2.0.
+#
+# Loads every dashboard JSON under monitoring/grafana/dashboards/ into a
+# dedicated "Valori" folder on every container start. `allowUiUpdates:
+# false` plus each dashboard JSON's own fixed `uid` (not Grafana's
+# auto-generated one) is what makes repeated `docker compose up -d` /
+# container restarts idempotent — Grafana matches on uid, so re-provisioning
+# updates the existing dashboard in place instead of creating a duplicate.
+
+apiVersion: 1
+
+providers:
+  - name: "Valori"
+    orgId: 1
+    folder: "Valori"
+    folderUid: "valori-folder"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/provisioning/valori-dashboards
+      foldersFromFilesStructure: false
