@@ -1,0 +1,118 @@
+name: Monitoring Stack Validation
+
+# Validates the optional Prometheus + Grafana OSS monitoring profile
+# (Phase 4). Does NOT push anything — docker-publish.yml handles that.
+#
+# Checks:
+#  - docker-compose.yml renders correctly, both without and with
+#    `--profile monitoring` (catches YAML/variable-substitution breakage).
+#  - Every monitoring/grafana/dashboards/*.json file is valid JSON with the
+#    fields Grafana's file provisioner requires.
+#  - monitoring/prometheus/prometheus.yml and alerts.yml are valid
+#    (promtool check config / check rules).
+#  - monitoring/prometheus/alert_rules_test.yml unit tests pass
+#    (promtool test rules) — syntax validation alone is not test coverage.
+#  - The full stack smoke test (scripts/monitoring-smoke-test.sh) passes
+#    against the just-built image, in an isolated Compose project.
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - "monitoring/**"
+      - "docker-compose.yml"
+      - "scripts/monitoring-smoke-test.sh"
+      - "Dockerfile"
+      - "crates/valori-node/**"
+      - ".github/workflows/monitoring-validation.yml"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "monitoring/**"
+      - "docker-compose.yml"
+      - "scripts/monitoring-smoke-test.sh"
+      - "Dockerfile"
+      - "crates/valori-node/**"
+  workflow_dispatch:
+
+jobs:
+  config-validation:
+    name: Validate compose config, dashboard JSON, Prometheus config
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render docker-compose.yml (database-only)
+        run: docker compose config --quiet
+
+      - name: Render docker-compose.yml (monitoring profile)
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci-validation-only-not-a-real-secret
+        run: docker compose --profile monitoring config --quiet
+
+      - name: Validate dashboard JSON files
+        run: python3 scripts/validate-dashboard-json.py
+
+      - name: Validate Prometheus config and alert rules (promtool)
+        run: |
+          docker run --rm \
+            -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool \
+            prom/prometheus:v2.54.1 \
+            check config /etc/prometheus/prometheus.yml
+
+          docker run --rm \
+            -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool \
+            prom/prometheus:v2.54.1 \
+            check rules /etc/prometheus/alerts.yml
+
+      - name: Run alert rule unit tests (promtool test rules)
+        run: |
+          docker run --rm \
+            -v "$PWD/monitoring/prometheus:/etc/prometheus:ro" \
+            --entrypoint promtool \
+            prom/prometheus:v2.54.1 \
+            test rules /etc/prometheus/alert_rules_test.yml
+
+  smoke-test:
+    name: Monitoring stack smoke test
+    runs-on: ubuntu-latest
+    needs: config-validation
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache Docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-monitoring-${{ hashFiles('Dockerfile', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-monitoring-
+            ${{ runner.os }}-buildx-
+
+      - name: Build image under the exact tag docker-compose.yml references
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: ghcr.io/varshith-git/valori-kernel/valori-node:latest
+          cache-from: type=local,src=/tmp/.buildx-cache
+          cache-to: type=local,dest=/tmp/.buildx-cache-new,mode=max
+
+      - name: Move cache (prevent cache growth)
+        run: |
+          rm -rf /tmp/.buildx-cache
+          mv /tmp/.buildx-cache-new /tmp/.buildx-cache
+
+      - name: Run monitoring smoke test
+        run: ./scripts/monitoring-smoke-test.sh --no-build
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: |
+          docker compose -p valori-monitoring-smoke logs || true
