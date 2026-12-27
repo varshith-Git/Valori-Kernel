@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Monitoring — Prometheus + Grafana OSS profile (Phase 4, WP4.1–WP4.18)
+
+- **Added**: optional `docker compose --profile monitoring` profile wiring Prometheus and Grafana OSS on
+  top of the existing metrics — no Cloud account, no external telemetry, off by default, and the
+  database-only workflow is unaffected whether or not it's ever used.
+- **Added**: `docs/METRICS_INVENTORY.md` — 72 metric names verified three ways (call-site scan, live
+  probe, rendered `/metrics` output); every dashboard panel and alert rule queries only a name in this
+  table.
+- **Added**: six provisioned Grafana dashboards (`monitoring/grafana/dashboards/*.json`) — Overview,
+  Vector Engine, Graph Engine, Durability, Cluster, Resources — each distinguishing "no data" from a
+  measured zero and marking cluster-only panels "not applicable in standalone mode" rather than faking 0.
+- **Added**: `monitoring/prometheus/alerts.yml` (9 rules, 5 groups) with `alert_rules_test.yml` unit tests
+  covering healthy/unhealthy/idle/missing-data per rule, including latency, WAL/replay failures, and
+  cluster state-hash divergence.
+- **Added**: `scripts/monitoring-smoke-test.sh` — end-to-end validation in an isolated Compose project
+  (distinct container names/ports/volumes, never touches a real deployment); `docker-compose.yml`'s
+  container names and the `valori` service's host port are now parameterized (`VALORI_CONTAINER_NAME`,
+  `PROMETHEUS_CONTAINER_NAME`, `GRAFANA_CONTAINER_NAME`, `VALORI_PORT`) to make this possible, defaulting
+  to the original hardcoded values — no behavior change for existing deployments.
+- **Added**: `.github/workflows/monitoring-validation.yml` — compose config, dashboard JSON, Prometheus
+  config/rules, and the smoke test, all validated in CI.
+- **Added**: `docs/MONITORING.md` and `monitoring/README.md`.
+- **Fixed**: an uncommitted working-tree edit to `.env.example` had replaced the entire file with only
+  the monitoring-profile variables, silently deleting every other documented env var section; restored.
+- See `docs/phases/phase-4-monitoring-grafana.md` for full scope, findings, and validation evidence.
+
 ### Durability — standalone write-path fsync default (Phase 1 WP1)
 
 - **Fixed**: standalone writes were acknowledged `Ok(Committed)` before being durably fsynced —

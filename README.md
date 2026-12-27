@@ -391,6 +391,16 @@ result = db.search_multi(vec, k=10, collections=["products", "docs", "faq"])
 
 Edit `docker-compose.yml` to change `VALORI_DIM` (default: 1536), add auth, or mount S3.
 
+**Optional monitoring** (Prometheus + Grafana OSS, off by default, no Cloud account, no external telemetry):
+
+```bash
+cp .env.example .env               # set GRAFANA_ADMIN_PASSWORD — never commit .env
+docker compose --profile monitoring up -d valori prometheus grafana
+open http://localhost:3002         # Grafana — admin / $GRAFANA_ADMIN_PASSWORD, "Valori" dashboard folder
+```
+
+See [docs/MONITORING.md](docs/MONITORING.md) for the dashboard inventory and operational notes.
+
 ### Option 4 — One-call document ingest (chunk + embed on-node)
 
 Add an embedding provider to Docker so clients can POST raw text — no client-side embedding needed:
@@ -503,6 +513,7 @@ Key docs directly:
 | [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) | Security model and BLAKE3 MAC analysis |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker, Kubernetes, S3, Terraform |
 | [docs/authentication.md](docs/authentication.md) | API keys, RBAC, mTLS |
+| [docs/MONITORING.md](docs/MONITORING.md) | Prometheus + Grafana OSS monitoring profile — quickstart, dashboard inventory, alerts |
 | [docs/core-concepts.md](docs/core-concepts.md) | Fixed-point math, audit chain, determinism |
 | [docs/phases/README.md](docs/phases/README.md) | Full build history and phase reports |
 | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) | Benchmarks and comparison vs Pinecone/Qdrant/Weaviate |
