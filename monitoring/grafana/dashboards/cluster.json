@@ -1,33 +1,34 @@
 {
   "uid": "valori-cluster",
   "title": "Valori / Cluster",
+  "description": "Every panel here queries a Raft/cluster-only metric — absent entirely (not zero) on a standalone deployment, confirmed in docs/METRICS_INVENTORY.md. This phase's own test coverage for cluster behavior is single-node Raft only (bootstrap_cluster, self-elected leader); no multi-node (3+) replication or failover scenario has been exercised. See docs/OBSERVABILITY.md's Phase 4 prerequisites.",
   "tags": ["valori"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "refresh": "15s",
   "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "asDropdown": true, "icon": "external link", "includeVars": false, "keepTime": true, "tags": ["valori"], "targetBlank": false, "title": "Valori dashboards", "type": "dashboards" }
+  ],
   "panels": [
-    {
-      "id": 100,
-      "type": "text",
-      "title": "Only meaningful in cluster mode",
-      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 0 },
-      "options": {
-        "mode": "markdown",
-        "content": "Every panel on this dashboard queries a Raft/cluster-only metric. **On a standalone deployment every panel here will show no data — that is correct, not a monitoring failure**, since standalone mode never emits these series at all (confirmed in `docs/METRICS_INVENTORY.md`, not assumed). This phase's own test coverage for cluster behavior is **single-node Raft only** (`bootstrap_cluster`, self-elected leader) — no multi-node (3+) replication or failover scenario has been exercised in this repository's own test suite; do not read a healthy-looking single-node cluster dashboard as validation of real multi-node failover. See `docs/OBSERVABILITY.md`'s Phase 4 prerequisites."
-      }
-    },
     {
       "id": 1,
       "type": "stat",
-      "title": "Current Raft term",
-      "description": "valori_raft_term.",
+      "title": "Deployment mode",
+      "description": "Derived from whether valori_raft_term is exported at all — this gauge only exists in cluster mode. Everything below is grey/\"not applicable\" on a standalone node by design, not a failure.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 0, "y": 4 },
-      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
-      "targets": [{ "expr": "valori_raft_term", "refId": "A" }]
+      "gridPos": { "h": 3, "w": 24, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "STANDALONE — cluster panels below are not applicable", "color": "gray" } } }]
+        }
+      },
+      "options": { "textMode": "value_and_name", "graphMode": "none" },
+      "targets": [{ "expr": "valori_raft_term", "refId": "A", "legendFormat": "CLUSTER — current term" }]
     },
     {
       "id": 2,
@@ -35,14 +36,14 @@
       "title": "Is leader",
       "description": "valori_raft_is_leader (0/1, this node).",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 4, "y": 4 },
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 3 },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "not applicable in standalone mode",
           "mappings": [
             { "type": "value", "options": { "1": { "text": "LEADER", "color": "green" } } },
-            { "type": "value", "options": { "0": { "text": "follower", "color": "blue" } } }
+            { "type": "value", "options": { "0": { "text": "follower", "color": "blue" } } },
+            { "type": "special", "options": { "match": "null", "result": { "text": "n/a", "color": "gray" } } }
           ]
         }
       },
@@ -51,15 +52,15 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "Current leader (node id, 0=none)",
-      "description": "valori_raft_current_leader.",
+      "title": "Current leader (node id)",
+      "description": "valori_raft_current_leader. 0 = no leader.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 8, "y": 4 },
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 3 },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "not applicable in standalone mode",
-          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "n/a", "color": "gray" } } }]
         }
       },
       "targets": [{ "expr": "valori_raft_current_leader", "refId": "A" }]
@@ -70,14 +71,14 @@
       "title": "State hash match",
       "description": "valori_raft_state_hash_match — 1 when all reachable peers agree, 0 on divergence. Refreshed every VALORI_STATE_HASH_CHECK_SECS (default 30s).",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 12, "y": 4 },
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 3 },
       "fieldConfig": {
         "defaults": {
           "unit": "short",
-          "noValue": "not applicable in standalone mode",
           "mappings": [
             { "type": "value", "options": { "1": { "text": "MATCH", "color": "green" } } },
-            { "type": "value", "options": { "0": { "text": "DIVERGED", "color": "red" } } }
+            { "type": "value", "options": { "0": { "text": "DIVERGED", "color": "red" } } },
+            { "type": "special", "options": { "match": "null", "result": { "text": "n/a", "color": "gray" } } }
           ]
         }
       },
@@ -87,40 +88,81 @@
       "id": 5,
       "type": "stat",
       "title": "Leadership changes (1h)",
-      "description": "changes(valori_raft_current_leader[1h]) — the number of times this gauge's value changed, used as a derived 'leadership changes' signal since there is no dedicated counter for it.",
+      "description": "changes(valori_raft_current_leader[1h]) — the number of times this gauge's value changed, used as a derived signal since there is no dedicated counter.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 16, "y": 4 },
-      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 3 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 1 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "n/a", "color": "gray" } } }]
+        }
+      },
       "targets": [{ "expr": "changes(valori_raft_current_leader[1h])", "refId": "A" }]
     },
     {
       "id": 6,
       "type": "stat",
       "title": "Raft snapshot index",
-      "description": "valori_raft_snapshot_index — log index covered by the most recent OpenRaft-internal snapshot (independent of /v1/snapshot/save — see docs/OBSERVABILITY.md's Architecture investigations §A).",
+      "description": "valori_raft_snapshot_index — log index covered by the most recent OpenRaft-internal snapshot (independent of /v1/snapshot/save).",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 4, "x": 20, "y": 4 },
-      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 3 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "n/a", "color": "gray" } } }]
+        }
+      },
       "targets": [{ "expr": "valori_raft_snapshot_index", "refId": "A" }]
     },
     {
       "id": 7,
-      "type": "timeseries",
-      "title": "Replication backlog (last log index − last applied index)",
-      "description": "valori_raft_last_log_index - valori_raft_last_applied_index. A sustained, growing gap means this node is falling behind — the readiness gate (GET /ready) gates traffic on exactly this kind of catch-up state.",
+      "type": "stat",
+      "title": "Divergence detections (lifetime)",
+      "description": "valori_raft_divergence_detections_total. Zero means none detected by the periodic watcher — not proof an active verification pass ran and passed.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 9 },
-      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode" } },
-      "targets": [{ "expr": "valori_raft_last_log_index - valori_raft_last_applied_index", "refId": "A" }]
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 3 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "n/a", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_raft_divergence_detections_total", "refId": "A" }]
     },
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Cluster ANN builds — started / completed / failed per sec",
+      "title": "Replication backlog",
+      "description": "valori_raft_last_log_index - valori_raft_last_applied_index. A sustained, growing gap means this node is falling behind — GET /ready gates traffic on exactly this kind of catch-up state.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 7 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 10, "lineWidth": 1 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not applicable in standalone mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_raft_last_log_index - valori_raft_last_applied_index", "refId": "A", "legendFormat": "backlog" }]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Cluster ANN build activity",
       "description": "rate(valori_cluster_ann_build_{started,completed,failed}_total[5m]), by collection (numeric namespace_id) and index_type.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 9 },
-      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "not applicable in standalone mode" } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 7 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "decimals": 2,
+          "custom": { "fillOpacity": 10, "lineWidth": 1 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not applicable in standalone mode", "color": "gray" } } }]
+        }
+      },
       "targets": [
         { "expr": "rate(valori_cluster_ann_build_started_total[5m])", "refId": "A", "legendFormat": "started ns{{collection}}/{{index_type}}" },
         { "expr": "rate(valori_cluster_ann_build_completed_total[5m])", "refId": "B", "legendFormat": "completed ns{{collection}}/{{index_type}}" },
@@ -128,22 +170,37 @@
       ]
     },
     {
-      "id": 9,
+      "id": 10,
       "type": "timeseries",
-      "title": "Cluster ANN build duration — P95, by collection",
+      "title": "Cluster ANN build duration (P95)",
+      "description": "By collection (numeric namespace_id).",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 17 },
-      "fieldConfig": { "defaults": { "unit": "s", "noValue": "not applicable in standalone mode" } },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 14 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "custom": { "fillOpacity": 8, "lineWidth": 1 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not applicable in standalone mode", "color": "gray" } } }]
+        }
+      },
       "targets": [{ "expr": "histogram_quantile(0.95, sum by (le,collection) (rate(valori_cluster_ann_build_duration_seconds_bucket[5m])))", "refId": "A", "legendFormat": "ns{{collection}}" }]
     },
     {
-      "id": 10,
+      "id": 11,
       "type": "timeseries",
-      "title": "ANN search fallback rate, by collection",
-      "description": "rate(valori_cluster_ann_search_fallback_total[5m]) — searches that fell back to brute-force because no ANN index was active for that collection.",
+      "title": "ANN search fallback rate",
+      "description": "rate(valori_cluster_ann_search_fallback_total[5m]) — searches that fell back to brute-force because no ANN index was active for that collection. By collection.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 17 },
-      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "not applicable in standalone mode" } },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 14 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "decimals": 2,
+          "custom": { "fillOpacity": 10, "lineWidth": 1 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not applicable in standalone mode", "color": "gray" } } }]
+        }
+      },
       "targets": [{ "expr": "rate(valori_cluster_ann_search_fallback_total[5m])", "refId": "A", "legendFormat": "ns{{collection}}" }]
     }
   ]

@@ -1,52 +1,107 @@
 {
   "uid": "valori-durability",
   "title": "Valori / Durability",
+  "description": "Logical commit != physical fsync: valori_events_committed_total counts a commit logically, not that bytes are fsynced — see the WAL fsync panels for that. A snapshot's hash is not proof it was persisted: cluster mode's /v1/snapshot/save returns a state hash without writing a local file (docs/OBSERVABILITY.md's Architecture investigations SA). Zero divergence detections means none detected by the periodic watcher, not that an active verification pass ran and passed.",
   "tags": ["valori"],
   "timezone": "browser",
   "schemaVersion": 39,
-  "version": 1,
+  "version": 2,
   "editable": true,
   "refresh": "15s",
   "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "asDropdown": true, "icon": "external link", "includeVars": false, "keepTime": true, "tags": ["valori"], "targetBlank": false, "title": "Valori dashboards", "type": "dashboards" }
+  ],
   "panels": [
     {
-      "id": 100,
-      "type": "text",
-      "title": "Read these distinctions before trusting a green panel",
-      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 0 },
-      "options": {
-        "mode": "markdown",
-        "content": "**Logical commit ≠ physical fsync.** `valori_events_committed_total` counts an event as committed logically; it does not by itself prove the bytes are fsynced to disk — see the WAL fsync panels for that. **A snapshot's hash is not proof it was persisted.** Cluster mode's `/v1/snapshot/save` returns a state hash without writing a local snapshot file at all (see `docs/OBSERVABILITY.md`'s Architecture investigations §A) — `valori_snapshot_size_bytes` in cluster mode reflects only an object-store upload, if one has actually run; this dashboard does not label a returned hash as 'snapshot persisted.' **Zero divergence detections is not proof of verification.** `valori_raft_divergence_detections_total` staying at 0 means no mismatch has been *detected* by the periodic watcher — it is not evidence that an active verification pass ran and passed; there is no separate 'verifications performed' counter exported today."
-      }
-    },
-    {
       "id": 1,
-      "type": "timeseries",
-      "title": "Logical events committed / sec",
-      "description": "rate(valori_events_committed_total[5m]). Standalone only — cluster's logical commit path is Raft apply, not EventCommitter; see docs/METRICS_INVENTORY.md.",
+      "type": "stat",
+      "title": "WAL write failures (1h)",
+      "description": "increase(valori_wal_write_failures_total[1h]) — append failures before fsync. Defaults to a measured 0 (not \"no data\") once an event log is configured.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 5 },
-      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "not exported in cluster mode" } },
-      "targets": [{ "expr": "rate(valori_events_committed_total[5m])", "refId": "A" }]
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "sum(increase(valori_wal_write_failures_total[1h])) or (vector(0) and on() up{job=\"valori\"})", "refId": "A" }]
     },
     {
       "id": 2,
-      "type": "timeseries",
-      "title": "WAL fsync operations / sec",
-      "description": "rate(valori_wal_fsync_total[5m]) — physical fsync(2) calls. Under the default VALORI_WAL_FLUSH_EVERY=1 this tracks the commit rate 1:1; lower under an explicit batching opt-in.",
+      "type": "stat",
+      "title": "WAL fsync failures (1h)",
+      "description": "increase(valori_wal_fsync_failures_total[1h]) — fsync(2) I/O errors. Defaults to a measured 0 once an event log is configured.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 5 },
-      "fieldConfig": { "defaults": { "unit": "ops", "noValue": "not exported in cluster mode" } },
-      "targets": [{ "expr": "rate(valori_wal_fsync_total[5m])", "refId": "A" }]
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "sum(increase(valori_wal_fsync_failures_total[1h])) or (vector(0) and on() up{job=\"valori\"})", "refId": "A" }]
     },
     {
       "id": 3,
-      "type": "timeseries",
-      "title": "WAL fsync latency — P50/P95/P99",
-      "description": "One sample per actual fsync syscall, not per committed event.",
+      "type": "stat",
+      "title": "Replay failures (lifetime)",
+      "description": "valori_replay_failures_total — fires only on a recovery attempt (startup).",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 5 },
-      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "valori_replay_failures_total or (vector(0) and on() up{job=\"valori\"})", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "State hash divergences (cluster only)",
+      "description": "valori_raft_divergence_detections_total (lifetime). Staying at 0 means none has been detected, not that verification actively ran and passed.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not applicable in standalone mode", "color": "gray" } } }],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "valori_raft_divergence_detections_total", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Commit activity: logical vs. physical",
+      "description": "rate(valori_events_committed_total[5m]) (logical commit) vs. rate(valori_wal_fsync_total[5m]) (physical fsync). Under the default VALORI_WAL_FLUSH_EVERY=1 these track 1:1; lower under an explicit batching opt-in. Standalone only — cluster's logical commit path is Raft apply, not EventCommitter.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops",
+          "decimals": 2,
+          "custom": { "fillOpacity": 10, "lineWidth": 1, "axisSoftMin": 0, "axisSoftMax": 2 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [
+        { "expr": "rate(valori_events_committed_total[5m])", "refId": "A", "legendFormat": "logical commits/sec" },
+        { "expr": "rate(valori_wal_fsync_total[5m])", "refId": "B", "legendFormat": "fsync ops/sec" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "WAL fsync latency",
+      "description": "One sample per actual fsync syscall, not per committed event. P50/P95/P99.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 4, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
       "targets": [
         { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_wal_fsync_duration_seconds_bucket[5m])))", "refId": "A", "legendFormat": "p50" },
         { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_wal_fsync_duration_seconds_bucket[5m])))", "refId": "B", "legendFormat": "p95" },
@@ -54,94 +109,47 @@
       ]
     },
     {
-      "id": 4,
-      "type": "stat",
-      "title": "WAL write failures (1h)",
-      "description": "increase(valori_wal_write_failures_total[1h]) — append failures before fsync. Should be 0.",
-      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 12 },
-      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
-      "targets": [{ "expr": "sum(increase(valori_wal_write_failures_total[1h]))", "refId": "A" }]
-    },
-    {
-      "id": 5,
-      "type": "stat",
-      "title": "WAL fsync failures (1h)",
-      "description": "increase(valori_wal_fsync_failures_total[1h]) — fsync(2) I/O errors. Should be 0.",
-      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 12 },
-      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
-      "targets": [{ "expr": "sum(increase(valori_wal_fsync_failures_total[1h]))", "refId": "A" }]
-    },
-    {
-      "id": 6,
-      "type": "stat",
-      "title": "Replay failures (lifetime)",
-      "description": "valori_replay_failures_total — fires only on a recovery attempt (startup). Should be 0.",
-      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 12 },
-      "fieldConfig": { "defaults": { "unit": "short", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
-      "targets": [{ "expr": "valori_replay_failures_total", "refId": "A" }]
-    },
-    {
       "id": 7,
-      "type": "stat",
-      "title": "Cross-replica state hash divergences (lifetime, cluster only)",
-      "description": "valori_raft_divergence_detections_total. See the caveat panel above: this staying 0 means none has been detected, not that verification actively ran and passed.",
-      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 12 },
-      "fieldConfig": { "defaults": { "unit": "short", "noValue": "not applicable in standalone mode", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] } } },
-      "targets": [{ "expr": "valori_raft_divergence_detections_total", "refId": "A" }]
-    },
-    {
-      "id": 8,
-      "type": "timeseries",
-      "title": "Event-log replay duration",
-      "description": "valori_replay_duration_seconds — fires once, at startup/recovery. This panel will show no data for the whole uptime of a node that hasn't restarted inside the selected time range; that's correct, not a bug.",
-      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 17 },
-      "fieldConfig": { "defaults": { "unit": "s" } },
-      "targets": [{ "expr": "valori_replay_duration_seconds_sum", "refId": "A", "legendFormat": "last replay duration" }]
-    },
-    {
-      "id": 9,
       "type": "timeseries",
       "title": "Snapshot duration (object-store path)",
       "description": "valori_snapshot_duration_seconds — encode, upload, and prune where applicable. Only the object-store snapshot-upload path emits this; a bare local-disk snapshot does not.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 17 },
-      "fieldConfig": { "defaults": { "unit": "s" } },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 2, "custom": { "fillOpacity": 8, "lineWidth": 1 }, "noValue": "no object-store snapshot yet" } },
       "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_snapshot_duration_seconds_bucket[5m])))", "refId": "A", "legendFormat": "p95" }]
     },
     {
-      "id": 10,
+      "id": 8,
       "type": "stat",
-      "title": "Last known snapshot size",
-      "description": "valori_snapshot_size_bytes — see the caveat panel above re: cluster mode.",
+      "title": "Last snapshot size",
+      "description": "valori_snapshot_size_bytes — only updates after a successful snapshot write. In cluster mode this reflects only an object-store upload, if one has actually run; not labeled here as \"persisted\" on its own.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 17 },
-      "fieldConfig": { "defaults": { "unit": "bytes", "noValue": "no snapshot written yet" } },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no snapshot written yet" } },
       "targets": [{ "expr": "valori_snapshot_size_bytes", "refId": "A" }]
     },
     {
-      "id": 11,
+      "id": 9,
       "type": "timeseries",
-      "title": "Proof generation rate, by kind",
-      "description": "rate(valori_proofs_generated_total[5m]) by (kind) — kind ∈ state, event_log. A freshly computed BLAKE3 hash, not a cached receipt.",
+      "title": "Event-log replay duration",
+      "description": "valori_replay_duration_seconds — fires once, at startup/recovery. No data for the whole uptime of a node that hasn't restarted inside the selected time range; that's correct, not a bug.",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 24 },
-      "fieldConfig": { "defaults": { "unit": "ops" } },
-      "targets": [{ "expr": "sum by (kind) (rate(valori_proofs_generated_total[5m]))", "refId": "A", "legendFormat": "{{kind}}" }]
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3, "custom": { "fillOpacity": 8, "lineWidth": 1 }, "noValue": "no restart in range" } },
+      "targets": [{ "expr": "valori_replay_duration_seconds_sum", "refId": "A", "legendFormat": "last replay" }]
     },
     {
-      "id": 12,
+      "id": 10,
       "type": "timeseries",
-      "title": "Proof served rate (cached receipts), by kind",
-      "description": "rate(valori_proofs_served_total[5m]) by (kind) — a receipt read back from the in-process ReceiptStore without recomputing anything. Only increments on an actual hit (never on a 404/forbidden).",
+      "title": "Proof generation / served rate",
+      "description": "rate(valori_proofs_generated_total[5m]) — a freshly computed BLAKE3 hash. rate(valori_proofs_served_total[5m]) — a cached receipt read from the in-process ReceiptStore without recomputing, only on an actual hit (never on 404/forbidden). Both by kind (state, event_log).",
       "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
-      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 24 },
-      "fieldConfig": { "defaults": { "unit": "ops" } },
-      "targets": [{ "expr": "sum by (kind) (rate(valori_proofs_served_total[5m]))", "refId": "A", "legendFormat": "{{kind}}" }]
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "custom": { "fillOpacity": 10, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "sum by (kind) (rate(valori_proofs_generated_total[5m]))", "refId": "A", "legendFormat": "generated/{{kind}}" },
+        { "expr": "sum by (kind) (rate(valori_proofs_served_total[5m]))", "refId": "B", "legendFormat": "served/{{kind}}" }
+      ]
     }
   ]
 }
