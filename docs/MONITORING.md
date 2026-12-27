@@ -12,13 +12,16 @@ Docker Compose.
 ## Quickstart
 
 ```bash
-cp .env.example .env
+cp -n .env.example .env            # -n: won't overwrite an .env you already have
 # edit .env: set GRAFANA_ADMIN_PASSWORD to a real generated value
 # (openssl rand -base64 24) — never commit .env, it's gitignored.
 
 docker compose --profile monitoring up -d valori prometheus grafana
 open http://localhost:3002   # Grafana — admin / $GRAFANA_ADMIN_PASSWORD
 ```
+
+If you already have an `.env` (e.g. from a previous setup), `cp -n` leaves it untouched — just make sure
+`GRAFANA_ADMIN_PASSWORD` is set in it before enabling the monitoring profile.
 
 The monitoring profile is off by default — `docker compose up -d` (no `--profile monitoring`) starts only
 the database, unaffected either way. `valori-ui` is a separate, unrelated default service in this compose

@@ -1123,5 +1123,7 @@ here crossed out for continuity rather than silently deleted.)
    not implemented: no existing authoritative source to reuse; would need new state-tracking, which is a
    small but real design decision (where does the clock live in cluster mode, across shards?) better
    made deliberately than as a drive-by addition.
-10. Dashboards, Docker Compose monitoring profile, Grafana, alert rules, OpenTelemetry — unchanged,
-    out of scope through Phase 3.
+10. ~~Dashboards, Docker Compose monitoring profile, Grafana, alert rules — out of scope through Phase 3.~~
+    **Done — Phase 4** (`docker compose --profile monitoring`, six Grafana dashboards, 9 alert rules with
+    unit tests, `scripts/monitoring-smoke-test.sh`; see `docs/MONITORING.md` and
+    `docs/phases/phase-4-monitoring-grafana.md`). OpenTelemetry remains out of scope and unstarted.

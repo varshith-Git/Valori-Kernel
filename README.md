@@ -394,7 +394,7 @@ Edit `docker-compose.yml` to change `VALORI_DIM` (default: 1536), add auth, or m
 **Optional monitoring** (Prometheus + Grafana OSS, off by default, no Cloud account, no external telemetry):
 
 ```bash
-cp .env.example .env               # set GRAFANA_ADMIN_PASSWORD — never commit .env
+cp -n .env.example .env             # -n: won't overwrite an .env you already have; set GRAFANA_ADMIN_PASSWORD
 docker compose --profile monitoring up -d valori prometheus grafana
 open http://localhost:3002         # Grafana — admin / $GRAFANA_ADMIN_PASSWORD, "Valori" dashboard folder
 ```
