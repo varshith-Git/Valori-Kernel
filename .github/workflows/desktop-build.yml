@@ -44,7 +44,7 @@ jobs:
       matrix:
         include:
           - platform: macos
-            runner: macos-14
+            runner: macos-latest
             artifact-glob: "desktop/src-tauri/target/release/bundle/dmg/*.dmg"
           - platform: windows
             runner: windows-latest
@@ -100,6 +100,10 @@ jobs:
         # Guards against the nested-node_modules/react duplication hazard fixed
         # in Phase D.1: @valori/studio is an npm workspace member so its React
         # peer deps must dedupe to the host's single copy, never install their own.
+        # shell: bash -- this is POSIX test syntax; Windows runners default to
+        # pwsh, which can't parse it (Git Bash is preinstalled on every
+        # GitHub-hosted Windows runner, so this needs no extra setup step).
+        shell: bash
         run: |
           if [ -d studio/node_modules/react ] || [ -d studio/node_modules/react-dom ]; then
             echo "::error::@valori/studio has its own nested react/react-dom install — workspace hoisting is broken"

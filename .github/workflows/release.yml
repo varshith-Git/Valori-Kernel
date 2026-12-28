@@ -53,10 +53,10 @@ jobs:
             binary:  valori-node-linux-arm64
             cross:   true
           - target:  x86_64-apple-darwin
-            runner:  macos-14
+            runner:  macos-latest
             binary:  valori-node-darwin-amd64
           - target:  aarch64-apple-darwin
-            runner:  macos-14
+            runner:  macos-latest
             binary:  valori-node-darwin-arm64
 
     steps:
