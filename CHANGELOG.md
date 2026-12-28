@@ -6,6 +6,68 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Monitoring — dashboard design refinement (Phase 4.5)
+
+- **Fixed**: a Grafana coloring bug where a cluster-only metric's "not applicable in standalone mode"
+  message inherited a `red@null` threshold step, rendering a correct, expected state in misleading red.
+  Fixed dashboard-wide with explicit `special` value mappings that carry their own neutral grey color.
+- **Fixed**: several "should be 0" failure-counter panels (WAL write/fsync, replay, index-build failures)
+  rendered Grafana's generic "No data" instead of a measured, actionable "0" when healthy. Fixed with a
+  deliberately scoped `vector(0)` fallback guarded by `up{job="valori"}` — applied only to counters where
+  zero is a legitimate default, never to mode-dependent metrics, and never masking a real scrape outage.
+- **Changed**: removed the large introductory text banner from all 6 dashboards; the same content now
+  lives in each dashboard's `description` field and existing per-panel tooltips. Reflowed every dashboard
+  onto a 24-column grid (4-up stat rows, 2-up time-series rows) and shortened panel titles/legends.
+- **Changed**: the Cluster dashboard's repeated "not applicable in standalone mode" panels are now preceded
+  by a single mode-indicator panel, and every panel below reads a consistent neutral grey instead of mixed
+  threshold colors.
+- **Added**: native Grafana dashboard-link navigation between all 6 dashboards; Overview is now Grafana's
+  default home dashboard (`GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH`).
+- **Added**: `scripts/monitoring-workload.sh` — a reusable, isolated synthetic-traffic generator (vector
+  insert/search/delete, graph node/edge/traversal, GraphRAG) used to root-cause the Graph Engine
+  dashboard's previously-empty panels (confirmed: no prior graph traffic had ever succeeded, not a metrics
+  or instrumentation bug) and to produce the active-state screenshots for this phase.
+- **Fixed**: the monitoring quickstart's `cp .env.example .env` could silently overwrite an operator's
+  existing `.env`; changed to `cp -n` (no-clobber) in `docker-compose.yml`, `README.md`, and
+  `docs/MONITORING.md`.
+- **Fixed**: `docs/OBSERVABILITY.md`'s stale "Phase 4 prerequisites" item 10 now reflects that the
+  dashboards/Compose profile/Grafana/alert rules shipped in Phase 4.
+- **Fixed**: Prometheus and Grafana moved from `docker-compose.yml` into a new, separate
+  `docker-compose.monitoring.yml`. Compose interpolates every `-f` file's environment regardless of
+  `--profile` filtering, so `GRAFANA_ADMIN_PASSWORD` being required on a service defined inside
+  `docker-compose.yml` itself meant an ordinary `docker compose up -d` (no monitoring intent at all) could
+  fail if it happened to also touch that file via another tool or script — splitting the files is what
+  actually makes the requirement conditional on opting in, not just gated by profile in name. The
+  monitoring quickstart in `README.md`/`docs/MONITORING.md` now passes both files explicitly:
+  `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d`.
+- See `docs/phases/phase-4.5-dashboard-design.md` for full scope, findings, and validation evidence.
+
+### Monitoring — Prometheus + Grafana OSS profile (Phase 4, WP4.1–WP4.18)
+
+- **Added**: optional `docker compose --profile monitoring` profile wiring Prometheus and Grafana OSS on
+  top of the existing metrics — no Cloud account, no external telemetry, off by default, and the
+  database-only workflow is unaffected whether or not it's ever used.
+- **Added**: `docs/METRICS_INVENTORY.md` — 72 metric names verified three ways (call-site scan, live
+  probe, rendered `/metrics` output); every dashboard panel and alert rule queries only a name in this
+  table.
+- **Added**: six provisioned Grafana dashboards (`monitoring/grafana/dashboards/*.json`) — Overview,
+  Vector Engine, Graph Engine, Durability, Cluster, Resources — each distinguishing "no data" from a
+  measured zero and marking cluster-only panels "not applicable in standalone mode" rather than faking 0.
+- **Added**: `monitoring/prometheus/alerts.yml` (9 rules, 5 groups) with `alert_rules_test.yml` unit tests
+  covering healthy/unhealthy/idle/missing-data per rule, including latency, WAL/replay failures, and
+  cluster state-hash divergence.
+- **Added**: `scripts/monitoring-smoke-test.sh` — end-to-end validation in an isolated Compose project
+  (distinct container names/ports/volumes, never touches a real deployment); `docker-compose.yml`'s
+  container names and the `valori` service's host port are now parameterized (`VALORI_CONTAINER_NAME`,
+  `PROMETHEUS_CONTAINER_NAME`, `GRAFANA_CONTAINER_NAME`, `VALORI_PORT`) to make this possible, defaulting
+  to the original hardcoded values — no behavior change for existing deployments.
+- **Added**: `.github/workflows/monitoring-validation.yml` — compose config, dashboard JSON, Prometheus
+  config/rules, and the smoke test, all validated in CI.
+- **Added**: `docs/MONITORING.md` and `monitoring/README.md`.
+- **Fixed**: an uncommitted working-tree edit to `.env.example` had replaced the entire file with only
+  the monitoring-profile variables, silently deleting every other documented env var section; restored.
+- See `docs/phases/phase-4-monitoring-grafana.md` for full scope, findings, and validation evidence.
+
 ### Durability — standalone write-path fsync default (Phase 1 WP1)
 
 - **Fixed**: standalone writes were acknowledged `Ok(Committed)` before being durably fsynced —

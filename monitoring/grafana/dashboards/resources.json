@@ -1,0 +1,128 @@
+{
+  "uid": "valori-resources",
+  "title": "Valori / Resources",
+  "description": "Every metric here is sampled from this Valori process (sysinfo, refreshed every 10s) — not the container's cgroup limits, not the Docker Desktop VM, and not the physical host. No Node Exporter or cAdvisor ships by default (no privileged container or Docker-socket mount required); see docs/MONITORING.md's Resources section for the optional, separate way to add container/host-level metrics.",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "asDropdown": true, "icon": "external link", "includeVars": false, "keepTime": true, "tags": ["valori"], "targetBlank": false, "title": "Valori dashboards", "type": "dashboards" }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Resident memory",
+      "description": "valori_process_memory_rss_bytes.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "blue" } } },
+      "targets": [{ "expr": "valori_process_memory_rss_bytes", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Virtual memory",
+      "description": "valori_process_memory_virtual_bytes.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "blue" } } },
+      "targets": [{ "expr": "valori_process_memory_virtual_bytes", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "CPU usage",
+      "description": "valori_process_cpu_percent. Can exceed 100% under multi-threaded load — expected. The first sample after process start is always 0 (sysinfo needs two refreshes, 10s apart, to compute a delta).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 80 }, { "color": "red", "value": 150 }] }
+        }
+      },
+      "targets": [{ "expr": "valori_process_cpu_percent", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Event log height",
+      "description": "valori_event_log_height — committed events in the journal. Standalone only.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not exported in cluster mode, or no event log configured", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_event_log_height", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Memory trend",
+      "description": "RSS vs. virtual memory over time.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "valori_process_memory_rss_bytes", "refId": "A", "legendFormat": "RSS" },
+        { "expr": "valori_process_memory_virtual_bytes", "refId": "B", "legendFormat": "virtual" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "CPU trend",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "percent", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [{ "expr": "valori_process_cpu_percent", "refId": "A", "legendFormat": "CPU" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Storage capacity utilization (standalone only)",
+      "description": "valori_record_fill_ratio, valori_node_fill_ratio, valori_edge_fill_ratio. Absent entirely in cluster mode.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "custom": { "fillOpacity": 8, "lineWidth": 1 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [
+        { "expr": "valori_record_fill_ratio", "refId": "A", "legendFormat": "records" },
+        { "expr": "valori_node_fill_ratio", "refId": "B", "legendFormat": "graph nodes" },
+        { "expr": "valori_edge_fill_ratio", "refId": "C", "legendFormat": "graph edges" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Event-log growth",
+      "description": "valori_event_log_height over time — grows monotonically; a flattening line under active writes would indicate the event log stopped being configured/writable, not database inactivity (check WAL failures on the Durability dashboard too).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 10, "lineWidth": 1 },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not exported in cluster mode, or no event log configured", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_event_log_height", "refId": "A", "legendFormat": "events" }]
+    }
+  ]
+}

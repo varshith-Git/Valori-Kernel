@@ -1,0 +1,156 @@
+{
+  "uid": "valori-graph-engine",
+  "title": "Valori / Graph Engine",
+  "description": "Graph mutation, traversal, and GraphRAG activity. Every panel reads a counter/histogram already incremented by a real request — nothing here triggers a background scan of the graph. Node/edge live counts are standalone only; there is no equivalent gauge in cluster mode.",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "asDropdown": true, "icon": "external link", "includeVars": false, "keepTime": true, "tags": ["valori"], "targetBlank": false, "title": "Valori dashboards", "type": "dashboards" }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Live nodes",
+      "description": "valori_nodes_live. Standalone only — absent entirely in cluster mode, not zero.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_nodes_live", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Live edges",
+      "description": "valori_edges_live. Standalone only.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_edges_live", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Traversals/sec",
+      "description": "sum(rate(valori_graph_operations_total{operation=\"traversal\"}[5m])).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no traversals yet" } },
+      "targets": [{ "expr": "sum(rate(valori_graph_operations_total{operation=\"traversal\"}[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "GraphRAG requests/sec",
+      "description": "rate(valori_graphrag_total[5m]). One GraphRAG request increments only this counter, never also the vector-search or graph-traversal counters, since GraphRAG calls kernel methods directly rather than through those HTTP handlers.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no GraphRAG requests yet" } },
+      "targets": [{ "expr": "rate(valori_graphrag_total[5m])", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Graph mutation activity",
+      "description": "rate(valori_graph_node_create_total[5m]) and rate(valori_graph_edge_create_total[5m]).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "custom": { "fillOpacity": 10, "lineWidth": 1, "axisSoftMin": 0, "axisSoftMax": 2 } } },
+      "targets": [
+        { "expr": "rate(valori_graph_node_create_total[5m])", "refId": "A", "legendFormat": "node creates" },
+        { "expr": "rate(valori_graph_edge_create_total[5m])", "refId": "B", "legendFormat": "edge creates" }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Graph traversals",
+      "description": "rate(valori_graph_operations_total{operation=\"traversal\"}[5m]), by outcome.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "custom": { "fillOpacity": 10, "lineWidth": 1, "axisSoftMin": 0, "axisSoftMax": 2 } } },
+      "targets": [{ "expr": "sum by (outcome) (rate(valori_graph_operations_total{operation=\"traversal\"}[5m]))", "refId": "A", "legendFormat": "{{outcome}}" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Traversal latency",
+      "description": "HTTP-handler latency, P50/P95/P99.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_graph_operation_duration_seconds_bucket{operation=\"traversal\"}[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_graph_operation_duration_seconds_bucket{operation=\"traversal\"}[5m])))", "refId": "B", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(valori_graph_operation_duration_seconds_bucket{operation=\"traversal\"}[5m])))", "refId": "C", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "GraphRAG requests",
+      "description": "rate(valori_graphrag_total[5m]) and rate(valori_graphrag_no_graph_seed[5m]).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "custom": { "fillOpacity": 10, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "rate(valori_graphrag_total[5m])", "refId": "A", "legendFormat": "total requests" },
+        { "expr": "rate(valori_graphrag_no_graph_seed[5m])", "refId": "B", "legendFormat": "no graph seed found" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "GraphRAG expansion size (avg)",
+      "description": "valori_graphrag_seed_count / _expanded_nodes / _expanded_edges render as Prometheus summary type, not histogram — histogram_quantile() does not work on these. This panel shows the summary's own sum/count average only, never a fabricated quantile.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "rate(valori_graphrag_seed_count_sum[5m]) / rate(valori_graphrag_seed_count_count[5m])", "refId": "A", "legendFormat": "avg seeds" },
+        { "expr": "rate(valori_graphrag_expanded_nodes_sum[5m]) / rate(valori_graphrag_expanded_nodes_count[5m])", "refId": "B", "legendFormat": "avg expanded nodes" },
+        { "expr": "rate(valori_graphrag_expanded_edges_sum[5m]) / rate(valori_graphrag_expanded_edges_count[5m])", "refId": "C", "legendFormat": "avg expanded edges" }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Graph operation failures",
+      "description": "error / (error+success), by operation ∈ {node_create, edge_create, node_delete, traversal}.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [{ "expr": "sum by (operation) (rate(valori_graph_operations_total{outcome=\"error\"}[5m])) / sum by (operation) (rate(valori_graph_operations_total[5m]))", "refId": "A", "legendFormat": "{{operation}}" }]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Traversal result size (P95)",
+      "description": "valori_graph_traversal_nodes / _edges — the result set a traversal returned, already budgeted. Not a \"nodes visited before truncation\" count.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 19 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_graph_traversal_nodes_bucket[5m])))", "refId": "A", "legendFormat": "nodes" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_graph_traversal_edges_bucket[5m])))", "refId": "B", "legendFormat": "edges" }
+      ]
+    }
+  ]
+}

@@ -363,6 +363,20 @@ async fn deprecation_warning(req: Request<Body>, next: Next) -> Response {
     resp
 }
 
+/// Phase 2 WP2.1: the private metrics listener's router — `/metrics` only,
+/// reusing the exact same handler the public router used to carry (same
+/// gauge-refresh behavior, same rendered output). Spawned on a second
+/// listener (`VALORI_METRICS_BIND`) only when `VALORI_METRICS_ENABLED=1`;
+/// see `main.rs` and docs/OBSERVABILITY.md's "Private metrics listener"
+/// section. No auth middleware: this listener is meant to be reachable only
+/// from a private network/loopback in the first place, same posture `/metrics`
+/// already had on the public router.
+pub fn build_metrics_only_router(state: SharedEngine) -> Router {
+    Router::new()
+        .route("/metrics", axum::routing::get(metrics_handler))
+        .with_state(state)
+}
+
 pub fn build_router(
     state: SharedEngine,
     auth_token: Option<String>,
@@ -401,6 +415,7 @@ pub fn build_router_with_keys(
     // ── Public routes — no auth required ─────────────────────────────────────
     let public = Router::new()
         .route("/health", axum::routing::get(health_check))
+        .route("/ready", axum::routing::get(readiness_check))
         .route("/metrics", axum::routing::get(metrics_handler))
         .with_state(state.clone());
 
@@ -449,6 +464,7 @@ pub fn build_router_with_keys(
         .route("/v1/memory/meta/set", post(meta_set))
         .route("/v1/memory/meta/get", axum::routing::get(meta_get))
         .route("/v1/usage", axum::routing::get(usage_handler))
+        .route("/v1/stats", axum::routing::get(node_stats_handler))
         .route("/v1/proof/state", axum::routing::get(get_proof))
         .route("/v1/proof/event-log", axum::routing::get(get_event_proof))
         .route("/v1/proof/receipt", axum::routing::get(get_latest_receipt))
@@ -483,6 +499,10 @@ pub fn build_router_with_keys(
         .route(
             "/v1/namespaces/:name/index",
             post(index_lifecycle_create_handler).get(index_lifecycle_status_handler),
+        )
+        .route(
+            "/v1/namespaces/:name/stats",
+            axum::routing::get(collection_stats_handler),
         )
         .route(
             "/v1/storage/snapshots",
@@ -623,6 +643,14 @@ pub fn build_router_with_keys(
         tracing::info!("CORS enabled: origin = {:?}", cors_origin);
         router = router.layer(cors);
     }
+    // Phase 2 WP2.2: outermost, so it sees the final status of every
+    // response (including auth/authz failures and the error-code
+    // attachment above) and the axum-matched route template for every
+    // handler. See `http_metrics.rs`'s module doc for label/latency
+    // semantics.
+    router = router.layer(axum::middleware::from_fn(
+        crate::http_metrics::http_metrics_middleware,
+    ));
     router
 }
 
@@ -698,6 +726,47 @@ pub(crate) async fn health_check(State(state): State<SharedEngine>) -> impl Into
     };
 
     (status_code, Json(resp))
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/ready",
+    operation_id = "get_ready",
+    tag = "meta",
+    summary = "Whether this node can serve traffic right now",
+    description = "Always unauthenticated, independent of Prometheus/Grafana/Alloy — same \
+                   rationale as /health. Distinct from /health: /health reports capacity \
+                   (never 503s standalone below 100% pool fill); /ready answers only \
+                   'should a load balancer send traffic here right now.' Standalone recovery \
+                   (WAL/snapshot/event-log replay) completes before the HTTP listener ever \
+                   binds, so there is no post-bind 'still starting up' window to report here \
+                   — capacity is the only dimension that applies.",
+    security(),
+    responses(
+        (status = 200, description = "Ready to serve", body = crate::api::ReadyResponse),
+        (status = 503, description = "A kernel pool is at 100% capacity", body = crate::api::ReadyResponse),
+    ),
+))]
+pub(crate) async fn readiness_check(State(state): State<SharedEngine>) -> impl IntoResponse {
+    let engine = state.read().await;
+    let full = engine.health().status == "full";
+    if full {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(crate::api::ReadyResponse {
+                ready: false,
+                reason: Some("capacity_full".to_string()),
+            }),
+        )
+    } else {
+        (
+            StatusCode::OK,
+            Json(crate::api::ReadyResponse {
+                ready: true,
+                reason: None,
+            }),
+        )
+    }
 }
 
 use crate::routes::version as version_handler;
@@ -893,7 +962,8 @@ async fn update_record_metadata(
     Query(q): Query<crate::routes::graph::CollectionQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<crate::api::UpdateMetadataResponse>, Response> {
-    let mut engine = state.write().await;
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("update");
+    let mut engine = crate::lock_metrics::timed_write(&state, "engine").await;
     let ns = engine
         .resolve_collection(q.collection.as_deref())
         .map_err(|e| e.into_response())?;
@@ -922,6 +992,7 @@ async fn update_record_metadata(
             )
                 .into_response()
         })?;
+    vop.mark_success();
     Ok(Json(crate::api::UpdateMetadataResponse { ok: true, id }))
 }
 
@@ -1515,6 +1586,7 @@ pub(crate) async fn insert_record(
     axum::Extension(idempotency): axum::Extension<Arc<tokio::sync::Mutex<()>>>,
     Json(payload): Json<InsertRecordRequest>,
 ) -> Result<Json<InsertRecordResponse>, EngineError> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("insert");
     ctx.authorize_collection_opt(payload.collection.as_deref())
         .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
     use crate::runner::run_graph_inline;
@@ -1575,6 +1647,11 @@ pub(crate) async fn insert_record(
             sequence,
             timestamp,
         );
+        // Idempotent replay: the request succeeded, but no new record was
+        // inserted — mark success without incrementing the mutation
+        // counter (WP2.3: "idempotent retries do not inflate mutation
+        // counters").
+        vop.mark_success();
         return Ok(Json(InsertRecordResponse {
             id: existing_id,
             log_index: None,
@@ -1709,6 +1786,9 @@ pub(crate) async fn insert_record(
         state.write().await.dedup_record(rid.0, record_id);
     }
 
+    vop.mark_success();
+    metrics::counter!("valori_vector_inserted_records_total", 1u64);
+
     Ok(Json(InsertRecordResponse {
         id: record_id,
         log_index: None,
@@ -1738,10 +1818,11 @@ async fn batch_insert(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<BatchInsertRequest>,
 ) -> Result<Json<BatchInsertResponse>, EngineError> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("batch_insert");
     use valori_kernel::snapshot::blake3::hash_state_blake3;
     ctx.authorize_collection_opt(payload.collection.as_deref())
         .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
-    let mut engine = state.write().await;
+    let mut engine = crate::lock_metrics::timed_write(&state, "engine").await;
     let ns = engine.resolve_collection(payload.collection.as_deref())?;
     let state_before: String = hash_state_blake3(&engine.state)
         .iter()
@@ -1812,6 +1893,9 @@ async fn batch_insert(
             state_after,
         );
     }
+    vop.mark_success();
+    metrics::counter!("valori_vector_inserted_records_total", ids.len() as u64);
+    metrics::histogram!("valori_vector_batch_size", ids.len() as f64);
     Ok(Json(BatchInsertResponse { ids }))
 }
 
@@ -1846,6 +1930,7 @@ pub(crate) async fn search(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(payload): Json<SearchRequest>,
 ) -> Result<Json<SearchResponse>, EngineError> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("search");
     use valori_kernel::snapshot::blake3::hash_state_blake3;
 
     if payload.k == 0 || payload.k > MAX_SEARCH_K {
@@ -1858,9 +1943,17 @@ pub(crate) async fn search(
         .map_err(|_| EngineError::Forbidden("forbidden".into()))?;
 
     if payload.as_of.is_some() || payload.as_of_log_index.is_some() {
-        return search_as_of(state, payload).await;
+        let result = search_as_of(state, payload).await;
+        if let Ok(Json(ref resp)) = result {
+            vop.mark_success();
+            metrics::histogram!(
+                "valori_vector_search_result_count",
+                resp.results.len() as f64
+            );
+        }
+        return result;
     }
-    let engine = state.read().await;
+    let engine = crate::lock_metrics::timed_read(&state, "engine").await;
     let state_hash: String = hash_state_blake3(&engine.state)
         .iter()
         .map(|b| format!("{:02x}", b))
@@ -1955,6 +2048,8 @@ pub(crate) async fn search(
                 state_hash.clone(),
             );
         }
+        vop.mark_success();
+        metrics::histogram!("valori_vector_search_result_count", final_hits.len() as f64);
         return Ok(Json(SearchResponse::simple(final_hits)));
     }
 
@@ -2031,6 +2126,8 @@ pub(crate) async fn search(
             state_hash,
         );
     }
+    vop.mark_success();
+    metrics::histogram!("valori_vector_search_result_count", results.len() as f64);
     Ok(Json(SearchResponse::simple(results)))
 }
 
@@ -3304,6 +3401,10 @@ async fn get_proof(
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    // `get_proof()` just hashed the live state fresh — this is a generation,
+    // not a lookup of a stored value. See valori_proofs_served_total for the
+    // receipt-store retrieval case.
+    metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "state");
     Json(crate::api::StateProofResponse {
         final_state_hash: hex,
     })
@@ -3493,6 +3594,11 @@ async fn get_event_proof(
             committed_height,
         };
 
+        // Both hashes above were just computed fresh (state hash + a full
+        // read-and-hash of the event-log file) — a generation, same as
+        // get_proof. Not incremented on the "event log not configured"
+        // branch below, since nothing was generated there.
+        metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "event_log");
         Ok(Json(response))
     } else {
         Err(EngineError::InvalidInput(
@@ -3534,9 +3640,14 @@ async fn get_latest_receipt(
         )
     })?;
     match store.latest() {
-        Some(r) => Ok(Json(
-            serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
-        )),
+        Some(r) => {
+            // Read back from the in-process ReceiptStore, not recomputed —
+            // this is a retrieval, never counted as a generation.
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Ok(Json(
+                serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
+            ))
+        }
         None => Err((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "no receipt available yet"})),
@@ -3575,9 +3686,12 @@ async fn get_receipt_by_id(
         )
     })?;
     match store.get(&id) {
-        Some(r) => Ok(Json(
-            serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
-        )),
+        Some(r) => {
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Ok(Json(
+                serde_json::to_value(&r).unwrap_or(serde_json::Value::Null),
+            ))
+        }
         None => Err((
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": format!("receipt '{}' not found", id)})),
@@ -4309,6 +4423,132 @@ impl crate::routes::index_lifecycle::IndexOps for SharedEngine {
 
     fn supports_ann_builds(&self) -> bool {
         true
+    }
+}
+
+// ── Phase 3: statistics API ──────────────────────────────────────────────────
+
+#[async_trait::async_trait]
+impl crate::routes::stats::StatsOps for SharedEngine {
+    async fn resolve_collection(&self, name: &str) -> Option<u16> {
+        self.read().await.namespaces.resolve(Some(name))
+    }
+
+    async fn collection_stats(
+        &self,
+        namespace_id: u16,
+    ) -> crate::routes::stats::CollectionStatsData {
+        let engine = self.read().await;
+        let mut records = 0usize;
+        let mut logical_vector_bytes = 0u64;
+        let mut metadata_bytes = 0u64;
+        for rec in engine.state.iter_records_in_ns(namespace_id) {
+            records += 1;
+            logical_vector_bytes += (rec.vector.len() as u64) * 4;
+            metadata_bytes += rec.metadata.as_ref().map(|m| m.len() as u64).unwrap_or(0);
+        }
+        let graph_nodes = engine.state.node_count_in_ns(namespace_id);
+        let config = engine.namespaces.config(namespace_id);
+        let index_state = engine.index_state(namespace_id);
+        crate::routes::stats::CollectionStatsData {
+            namespace_id,
+            records,
+            dimension: config.map(|c| c.dim),
+            metric: config.map(|c| c.metric.as_str().to_string()),
+            logical_vector_bytes,
+            metadata_bytes,
+            graph_nodes,
+            index_type: index_state.desired.map(|spec| spec.index_type).or_else(|| {
+                engine
+                    .namespaces
+                    .index_kind
+                    .get(&namespace_id)
+                    .map(|k| k.as_str().to_string())
+            }),
+            index_ready: index_state.active_generation.is_some(),
+        }
+    }
+
+    async fn node_stats(&self) -> crate::routes::stats::NodeStatsData {
+        let engine = self.read().await;
+        let (event_log_bytes, snapshot_bytes) = storage_bytes_standalone(&engine);
+        let full = engine.health().status == "full";
+        crate::routes::stats::NodeStatsData {
+            mode: "standalone",
+            collections: engine.namespaces.len(),
+            records: engine.record_count(),
+            graph_nodes: engine.node_count(),
+            graph_edges: engine.edge_count(),
+            event_log_bytes,
+            snapshot_bytes,
+            ready: crate::api::ReadyResponse {
+                ready: !full,
+                reason: if full {
+                    Some("capacity_full".to_string())
+                } else {
+                    None
+                },
+            },
+            replication: None,
+        }
+    }
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/v1/namespaces/{name}/stats",
+    operation_id = "get_collection_stats",
+    tag = "collections",
+    summary = "One collection's statistics",
+    description = "records/graph.nodes are O(this collection's own size), never a \
+                   whole-database scan. graph.edges, created_at, and updated_at are \
+                   `null` — not available without either an expensive whole-graph scan \
+                   (edges) or a field this data model doesn't carry yet (timestamps). \
+                   See docs/OBSERVABILITY.md's statistics section.",
+    params(("name" = String, Path, description = "Collection name")),
+    security(("BearerAuth" = [])),
+    responses(
+        (status = 200, description = "Collection statistics", body = crate::api::CollectionStatsResponse),
+        (status = 403, description = "Caller's key cannot reach this collection", body = ApiError),
+        (status = 404, description = "No such collection", body = ApiError),
+    ),
+))]
+pub(crate) async fn collection_stats_handler(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    AxumPath(name): AxumPath<String>,
+) -> Response {
+    use axum::response::IntoResponse;
+    match crate::routes::stats::collection_stats(&state, &ctx, &name).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
+    }
+}
+
+#[cfg_attr(feature = "utoipa", utoipa::path(
+    get,
+    path = "/v1/stats",
+    operation_id = "get_node_stats",
+    tag = "meta",
+    summary = "Node-wide statistics (project-wide / operator scope only)",
+    description = "A collection-scoped key is rejected (403) regardless of its scope \
+                   tier — this endpoint, unlike the legacy /v1/usage, enforces \
+                   `authorize_project_wide()`. Reuses the same measurements /health and \
+                   /v1/usage already compute (no duplicated accounting).",
+    security(("BearerAuth" = [])),
+    responses(
+        (status = 200, description = "Node-wide statistics", body = crate::api::NodeStatsResponse),
+        (status = 403, description = "Caller's key is collection-scoped", body = ApiError),
+    ),
+))]
+pub(crate) async fn node_stats_handler(
+    State(state): State<SharedEngine>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    use axum::response::IntoResponse;
+    match crate::routes::stats::node_stats(&state, &ctx).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
     }
 }
 

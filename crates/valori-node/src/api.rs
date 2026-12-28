@@ -1058,6 +1058,25 @@ pub struct MemoryContradictResponse {
     pub log_index: Option<u64>,
 }
 
+// ── Phase 3 WP3.1: GET /ready ─────────────────────────────────────────────────
+
+/// Minimal, intentionally small response — never carries filesystem paths,
+/// credentials, cluster topology, customer identifiers, or any other
+/// diagnostic detail beyond "can this node serve traffic right now, and if
+/// not, which of a small closed set of reasons."
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ReadyResponse {
+    pub ready: bool,
+    /// `None` when `ready` is true. One of a closed set when false:
+    /// `"capacity_full"` (standalone, a kernel pool is at 100%),
+    /// `"catching_up"` (cluster, local apply has not yet reached the
+    /// startup-committed index), `"no_leader"` (cluster, no leader is
+    /// currently visible).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 // ── Phase API-3: Unified Additive Health DTO ─────────────────────────────────
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1241,6 +1260,136 @@ pub struct UsageResponse {
     pub records: usize,
     pub collections: usize,
     pub storage: UsageStorage,
+}
+
+// ── Phase 3 WP3.2/WP3.4/WP3.7: statistics API ────────────────────────────────
+//
+// Reuses `UsageStorage` (above) and `ReadyResponse` (below) directly rather
+// than re-declaring equivalent shapes — Prometheus, /v1/usage, /ready, and
+// these endpoints all read from the same underlying measurements (WP3.6's
+// own instruction).
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct StatsGraphCounts {
+    pub nodes: usize,
+    /// `null` when not available without an expensive, disproportionate
+    /// computation for this scope — see the field's use site for which
+    /// scope and why (collection-scoped edge counts specifically; node-wide
+    /// edge counts ARE available, at the same cost `/health` already pays).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edges: Option<usize>,
+}
+
+/// Phase 3 WP3.5 — storage accounting. Deliberately narrow: these are the
+/// only two fields in WP3.5's candidate list ("logical vector payload
+/// bytes", "metadata payload bytes") this data model can compute EXACTLY,
+/// in O(this collection's own record count) — summed in the same pass
+/// `records`/`graph.nodes` already walk, not a second traversal. Everything
+/// else in that list (graph storage, index storage, per-namespace physical
+/// database/WAL/snapshot storage) genuinely requires either a whole-database
+/// scan this phase's brief forbids, or a storage-layer redesign this phase's
+/// brief explicitly defers — see docs/OBSERVABILITY.md's statistics section.
+/// `physical_storage_bytes` is always `null`: WAL/snapshot artifacts are
+/// shared across every collection in the project, so there is no exact
+/// per-collection physical byte count to report, and this phase does not
+/// estimate one by proportional multiplication (explicitly forbidden —
+/// inaccurate across differing dimensions/metadata sizes/indexes/graph
+/// structure).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct StatsStorageInfo {
+    /// Exact: sum of `vector.len() * 4` (Q16.16 = 4 bytes/dimension) across
+    /// every live record in this collection.
+    pub logical_vector_bytes: u64,
+    /// Exact: sum of each live record's stored metadata length, in bytes.
+    pub metadata_bytes: u64,
+    /// Always `null` today — see this struct's own doc comment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub physical_storage_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct StatsIndexInfo {
+    /// `null` when no index is configured (brute-force/exact search).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_type: Option<String>,
+    /// True once a generation is actively serving searches.
+    pub ready: bool,
+}
+
+/// `GET /v1/namespaces/{name}/stats` — one collection's statistics.
+/// Authorization: `AuthContext::authorize_collection(name)` — the same
+/// check every other collection-scoped endpoint already uses.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct CollectionStatsResponse {
+    pub schema_version: u32,
+    pub scope: String,
+    /// The name the caller requested — mutable, never used as an
+    /// authorization identity (see `namespace_id` for the immutable one).
+    pub name: String,
+    /// The immutable collection identifier. Stable for the collection's
+    /// entire lifetime; never reused even after the collection is dropped
+    /// (see docs/OBSERVABILITY.md's "Architecture investigations" §B).
+    pub namespace_id: u16,
+    /// O(records in this collection) — walks the collection's own
+    /// per-namespace record list, never the whole database.
+    pub records: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimension: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metric: Option<String>,
+    pub graph: StatsGraphCounts,
+    pub index: StatsIndexInfo,
+    pub storage: StatsStorageInfo,
+    /// Not available from `CollectionRegistry` today (no timestamp field
+    /// exists on it) — `null`, never a fabricated value. See
+    /// docs/OBSERVABILITY.md's stats section.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<u64>,
+}
+
+/// `GET /v1/stats` — node-wide statistics. Authorization:
+/// `AuthContext::authorize_project_wide()` — a collection-scoped key is
+/// rejected (403) regardless of its scope tier, exactly like every other
+/// project-wide endpoint (snapshot, storage, replication). This is also
+/// WP3.6's operator-restricted endpoint: node-wide totals and
+/// per-collection totals are two different privilege levels, and this one
+/// IS the restricted one.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct NodeStatsResponse {
+    pub schema_version: u32,
+    pub scope: String,
+    pub mode: String,
+    pub collections: usize,
+    pub records: usize,
+    pub graph: StatsGraphCounts,
+    pub storage: UsageStorage,
+    pub ready: ReadyResponse,
+    /// Cluster only — `null` for standalone. `serde_json::Value` at runtime
+    /// (built from live Raft metrics, not a struct worth naming beyond this
+    /// endpoint) — `ReplicationInfoSchema` mirrors its shape for the
+    /// generated OpenAPI contract, same pattern as `HealthResponse`'s
+    /// `records`/`nodes`/`edges` sub-objects above. Asserted against the
+    /// runtime shape by `tests/api_contract.rs`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(value_type = Option<ReplicationInfoSchema>))]
+    pub replication: Option<serde_json::Value>,
+}
+
+/// Mirrors `NodeStatsResponse.replication`'s actual runtime shape
+/// (cluster mode only) — see that field's doc comment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
+pub struct ReplicationInfoSchema {
+    pub leader: Option<u64>,
+    pub role: String,
+    pub term: u64,
 }
 
 /// One shard's collection assignment in `GET /v1/shard/routing`.

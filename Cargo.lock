@@ -5299,6 +5299,7 @@ dependencies = [
  "bytes",
  "crc32fast",
  "metrics",
+ "metrics-exporter-prometheus",
  "opendal",
  "serde",
  "serde_json",

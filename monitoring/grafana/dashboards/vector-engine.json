@@ -1,0 +1,182 @@
+{
+  "uid": "valori-vector-engine",
+  "title": "Valori / Vector Engine",
+  "description": "Search/insert/delete throughput and latency. Every duration panel measures HTTP-handler latency (middleware entry to response), not internal kernel execution time — a GraphRAG request's own vector-search step is not separately counted here (see Graph Engine).",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "asDropdown": true, "icon": "external link", "includeVars": false, "keepTime": true, "tags": ["valori"], "targetBlank": false, "title": "Valori dashboards", "type": "dashboards" }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Searches/sec",
+      "description": "sum(rate(valori_vector_operations_total{operation=\"search\"}[5m])).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no searches yet" } },
+      "targets": [{ "expr": "sum(rate(valori_vector_operations_total{operation=\"search\"}[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Insert ops/sec",
+      "description": "sum(rate(valori_vector_operations_total{operation=~\"insert|batch_insert\"}[5m])) — one attempt per HTTP call, not per record.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no inserts yet" } },
+      "targets": [{ "expr": "sum(rate(valori_vector_operations_total{operation=~\"insert|batch_insert\"}[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Deletes/sec",
+      "description": "rate(valori_vector_deleted_records_total[5m]). No cluster-mode emission site was found for this counter as of this phase — may show no data in cluster mode even when deletes are succeeding.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no deletes yet" } },
+      "targets": [{ "expr": "rate(valori_vector_deleted_records_total[5m])", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Search P95 latency",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.1 }, { "color": "red", "value": 0.5 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "no searches yet", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"search\"}[5m])))", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Search throughput",
+      "description": "rate(valori_vector_operations_total{operation=\"search\"}[5m]), by outcome.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "custom": { "fillOpacity": 10, "lineWidth": 1, "axisSoftMin": 0, "axisSoftMax": 2 } } },
+      "targets": [{ "expr": "sum by (outcome) (rate(valori_vector_operations_total{operation=\"search\"}[5m]))", "refId": "A", "legendFormat": "{{outcome}}" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Search latency",
+      "description": "HTTP-handler latency, P50/P95/P99.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"search\"}[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"search\"}[5m])))", "refId": "B", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"search\"}[5m])))", "refId": "C", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Insert throughput",
+      "description": "rate(valori_vector_operations_total{operation=~\"insert|batch_insert\"}[5m]), by operation and outcome — attempts, not records (see \"Records inserted\" below for the actual record count).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 2, "custom": { "fillOpacity": 10, "lineWidth": 1, "axisSoftMin": 0, "axisSoftMax": 2 } } },
+      "targets": [{ "expr": "sum by (operation,outcome) (rate(valori_vector_operations_total{operation=~\"insert|batch_insert\"}[5m]))", "refId": "A", "legendFormat": "{{operation}}/{{outcome}}" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Insert latency",
+      "description": "HTTP-handler latency, P50/P95/P99.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 12 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"insert\"}[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"insert\"}[5m])))", "refId": "B", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(valori_vector_operation_duration_seconds_bucket{operation=\"insert\"}[5m])))", "refId": "C", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Records inserted/sec",
+      "description": "rate(valori_vector_inserted_records_total[5m]) — a successful batch insert of N adds N here, not 1. An idempotent retry of an already-applied request_id does not add here even though the HTTP call still succeeds.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "ops", "decimals": 1, "custom": { "fillOpacity": 10, "lineWidth": 1 }, "color": { "mode": "fixed", "fixedColor": "blue" } } },
+      "targets": [{ "expr": "rate(valori_vector_inserted_records_total[5m])", "refId": "A", "legendFormat": "records/sec" }]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Batch size distribution",
+      "description": "valori_vector_batch_size — median and P95, one observation per batch-insert call.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_vector_batch_size_bucket[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_vector_batch_size_bucket[5m])))", "refId": "B", "legendFormat": "p95" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Search result counts",
+      "description": "valori_vector_search_result_count — median and P95, one observation per successful search.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 20 },
+      "fieldConfig": { "defaults": { "unit": "short", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_vector_search_result_count_bucket[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_vector_search_result_count_bucket[5m])))", "refId": "B", "legendFormat": "p95" }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Operation failure rate",
+      "description": "error / (error+success), by operation. Needs real traffic of that operation before the ratio is meaningful.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [{ "expr": "sum by (operation) (rate(valori_vector_operations_total{outcome=\"error\"}[5m])) / sum by (operation) (rate(valori_vector_operations_total[5m]))", "refId": "A", "legendFormat": "{{operation}}" }]
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Index build failures (1h)",
+      "description": "increase(valori_index_builds_total{outcome=\"error\"}[1h]).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 6, "x": 12, "y": 27 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "sum(increase(valori_index_builds_total{outcome=\"error\"}[1h])) or (vector(0) and on() up{job=\"valori\"})", "refId": "A" }]
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Index build duration (create, P95)",
+      "description": "valori_index_build_duration_seconds{operation=\"create\"}. Standalone: real build time (synchronous). Cluster: only the request that starts the async build — see the Cluster dashboard for the build's own progress.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 6, "x": 18, "y": 27 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 2, "color": { "mode": "fixed", "fixedColor": "blue" }, "noValue": "no build yet" } },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_index_build_duration_seconds_bucket{operation=\"create\"}[5m])))", "refId": "A" }]
+    }
+  ]
+}

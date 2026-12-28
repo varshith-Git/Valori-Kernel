@@ -22,7 +22,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 
 use valori_wire::{
@@ -53,6 +53,15 @@ pub enum EventLogError {
 }
 
 pub type Result<T> = std::result::Result<T, EventLogError>;
+
+/// Records a failure on the write-before-fsync path (serialize/write/flush)
+/// as distinct from an `fsync` failure proper (counted in `sync_now`), then
+/// passes the original error through unchanged so `?` still converts it into
+/// `EventLogError` exactly as before this metric existed.
+fn count_wal_write_failure<E>(e: E) -> E {
+    metrics::counter!("valori_wal_write_failures_total", 1u64);
+    e
+}
 
 /// Error from [`walk_segment_body`] — version-independent so both callers
 /// (`EventLogWriter::open`, `event_replay::read_segment_full`) can map it
@@ -253,6 +262,38 @@ impl EventLogWriter {
         self.bytes_written = 0;
     }
 
+    /// Fsyncs the live segment to disk, timing the syscall and recording it
+    /// as exactly one physical WAL fsync — regardless of how many logical
+    /// events the pending write covers. Centralized here, not at each
+    /// `EventCommitter` call site, so `commit_event_ns`'s buffered flush,
+    /// `commit_batch_ns`, `flush_log`, and `Drop` all count through the
+    /// same place instead of each needing its own bookkeeping.
+    ///
+    /// Does not cover `rotate()`'s own `sync_all` calls — rotation is a
+    /// segment-rollover/administrative operation, not a commit durability
+    /// event, and folding it in here would make this count no longer
+    /// correspond to "how many times did a commit/flush physically sync",
+    /// which is what `VALORI_WAL_FLUSH_EVERY` tuning is actually reasoned
+    /// about against.
+    fn sync_now(&mut self) -> Result<()> {
+        let start = Instant::now();
+        let result = self.file.get_ref().sync_all();
+        metrics::histogram!(
+            "valori_wal_fsync_duration_seconds",
+            start.elapsed().as_secs_f64()
+        );
+        match result {
+            Ok(()) => {
+                metrics::counter!("valori_wal_fsync_total", 1u64);
+                Ok(())
+            }
+            Err(e) => {
+                metrics::counter!("valori_wal_fsync_failures_total", 1u64);
+                Err(e.into())
+            }
+        }
+    }
+
     fn now_secs() -> u64 {
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -284,11 +325,14 @@ impl EventLogWriter {
             None
         };
 
-        let bytes = encode_entry(self.version, &self.chain_head, now, request_id, entry)?;
+        let bytes = encode_entry(self.version, &self.chain_head, now, request_id, entry)
+            .map_err(count_wal_write_failure)?;
 
-        self.file.write_all(&bytes)?;
-        self.file.flush()?;
-        self.file.get_ref().sync_all()?;
+        self.file
+            .write_all(&bytes)
+            .map_err(count_wal_write_failure)?;
+        self.file.flush().map_err(count_wal_write_failure)?;
+        self.sync_now()?;
 
         self.chain_head = chain_advance(
             self.version,
@@ -311,9 +355,8 @@ impl EventLogWriter {
 
     /// Explicitly flush the buffer to disk (no-op if already fsynced per entry).
     pub fn flush(&mut self) -> Result<()> {
-        self.file.flush()?;
-        self.file.get_ref().sync_all()?;
-        Ok(())
+        self.file.flush().map_err(count_wal_write_failure)?;
+        self.sync_now()
     }
 
     /// Append multiple entries with a SINGLE fsync, each stamped with the
@@ -344,9 +387,12 @@ impl EventLogWriter {
 
         let mut total_bytes = 0u64;
         for (entry, ts) in entries {
-            let bytes = encode_entry(self.version, &self.chain_head, *ts, None, entry)?;
+            let bytes = encode_entry(self.version, &self.chain_head, *ts, None, entry)
+                .map_err(count_wal_write_failure)?;
             total_bytes += bytes.len() as u64;
-            self.file.write_all(&bytes)?;
+            self.file
+                .write_all(&bytes)
+                .map_err(count_wal_write_failure)?;
             self.chain_head = chain_advance(
                 self.version,
                 &self.chain_head,
@@ -356,11 +402,12 @@ impl EventLogWriter {
                     request_id: None,
                     entry: entry.clone(),
                 },
-            )?;
+            )
+            .map_err(count_wal_write_failure)?;
         }
 
-        self.file.flush()?;
-        self.file.get_ref().sync_all()?;
+        self.file.flush().map_err(count_wal_write_failure)?;
+        self.sync_now()?;
         self.bytes_written += total_bytes;
 
         for (entry, _) in entries {

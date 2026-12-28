@@ -765,11 +765,12 @@ impl Engine {
 
         // +1 for the implicit `default` namespace, which never gets an
         // entry in the registry map (id 0 is reserved for it — see
-        // CollectionRegistry::new).
-        metrics::gauge!(
-            "valori_collections_total",
-            self.namespaces.map.len() as f64 + 1.0
-        );
+        // CollectionRegistry::new). Named `valori_collections` (no `_total`
+        // suffix) to match telemetry.rs's describe_gauge! — this is a
+        // current-state gauge, not a monotonic counter; the two names had
+        // drifted apart (this emission used to read `valori_collections_total`,
+        // which a scrape would have rendered with no matching HELP/TYPE).
+        metrics::gauge!("valori_collections", self.namespaces.map.len() as f64 + 1.0);
 
         if let Some(c) = self.event_committer() {
             metrics::gauge!(
@@ -1655,6 +1656,18 @@ impl Engine {
             None => {}
         }
         tracing::info!("Snapshot saved to {:?}", target);
+
+        // Standalone parity with the object-store snapshot-upload handlers
+        // (server.rs), which already gauge their own upload size. A single
+        // metadata() stat of the file we just renamed into place — not a
+        // scan, and only reached after the write+rename above has already
+        // succeeded, so a failed save never overwrites the gauge with a
+        // misleading size. Best-effort: a stat failure here is cosmetic,
+        // never worth failing an already-successful save over.
+        if let Ok(meta) = std::fs::metadata(target) {
+            metrics::gauge!("valori_snapshot_size_bytes", meta.len() as f64);
+        }
+
         Ok(target.to_path_buf())
     }
 

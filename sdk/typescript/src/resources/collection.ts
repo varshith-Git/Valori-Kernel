@@ -669,6 +669,14 @@ export class Collection {
     }) satisfies GraphRagRequest;
     return this.t.call(() => this.t.api.v1.graphrag(body, this.t.params(call)));
   }
+
+  /** `GET /v1/namespaces/{name}/stats` — this collection's statistics.
+   * Requires authorization against this specific collection — a key scoped
+   * to a different collection gets a 403, not a 404, for a collection it
+   * has no visibility into. */
+  stats(call: CallOptions = {}): Promise<V1Data<"getCollectionStats">> {
+    return this.t.call(() => this.t.api.v1.getCollectionStats(this.name, this.t.params(call)));
+  }
 }
 
 // ── collections ──────────────────────────────────────────────────────────────

@@ -1,0 +1,221 @@
+{
+  "uid": "valori-overview",
+  "title": "Valori / Overview",
+  "description": "Database health at a glance. Scrape availability is not the same as database readiness (GET /ready) — see docs/MONITORING.md. Grey panels mean a metric that does not apply to this deployment mode (e.g. cluster-only gauges on a standalone node), not a failure.",
+  "tags": ["valori"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 2,
+  "editable": true,
+  "refresh": "15s",
+  "time": { "from": "now-1h", "to": "now" },
+  "links": [
+    { "asDropdown": true, "icon": "external link", "includeVars": false, "keepTime": true, "tags": ["valori"], "targetBlank": false, "title": "Valori dashboards", "type": "dashboards" }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Scrape availability",
+      "description": "up{job=\"valori\"} — this node answered the last Prometheus scrape. NOT database readiness (GET /ready is separate and unauthenticated); see docs/MONITORING.md's \"scrape availability is not database readiness\" note.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "1": { "text": "UP", "color": "green" } } },
+            { "type": "value", "options": { "0": { "text": "DOWN", "color": "red" } } }
+          ],
+          "noValue": "no scrape yet"
+        }
+      },
+      "targets": [{ "expr": "up{job=\"valori\"}", "refId": "A" }]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Requests/sec",
+      "description": "sum(rate(valori_http_requests_total[5m])) — total request throughput, all routes except /metrics and /health.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "noValue": "no traffic yet"
+        }
+      },
+      "targets": [{ "expr": "sum(rate(valori_http_requests_total[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "P95 request latency",
+      "description": "histogram_quantile(0.95, ...) over valori_http_request_duration_seconds, all routes. Needs real traffic before it shows data.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 3,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.25 }, { "color": "red", "value": 1 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "no traffic yet", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "A" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Server error rate",
+      "description": "5xx / total, last 5m. Only meaningful once there is real traffic — an idle instance correctly shows \"no traffic yet\", not 0%, since the denominator is also 0.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "max": 1,
+          "min": 0,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.01 }, { "color": "red", "value": 0.05 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "no traffic yet", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "sum(rate(valori_http_requests_total{status_class=\"5xx\"}[5m])) / sum(rate(valori_http_requests_total[5m]))", "refId": "A" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Active collections",
+      "description": "valori_collections. Standalone only — cluster mode has no equivalent gauge (see GET /v1/stats instead). Off-by-one by a pre-existing convention: this is registry.len()+1, one higher than GET /v1/stats's own collections field.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 4 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "color": { "mode": "fixed", "fixedColor": "blue" } },
+        "overrides": [{ "matcher": { "id": "byRegexp", "options": "/.*/" }, "properties": [{ "id": "mappings", "value": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }] }] }]
+      },
+      "targets": [{ "expr": "valori_collections", "refId": "A" }]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Live records",
+      "description": "valori_records_live. Standalone only.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_records_live", "refId": "A" }]
+    },
+    {
+      "id": 7,
+      "type": "gauge",
+      "title": "Capacity utilization",
+      "description": "valori_record_fill_ratio — live records / VALORI_MAX_RECORDS. Standalone only. Inserts start failing at 100%.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 4 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.75 }, { "color": "red", "value": 0.9 }] },
+          "mappings": [{ "type": "special", "options": { "match": "null", "result": { "text": "not shown in cluster mode", "color": "gray" } } }]
+        }
+      },
+      "targets": [{ "expr": "valori_record_fill_ratio", "refId": "A" }]
+    },
+    {
+      "id": 8,
+      "type": "stat",
+      "title": "Resident memory",
+      "description": "valori_process_memory_rss_bytes — this process only, refreshed every 10s.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 4 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "color": { "mode": "fixed", "fixedColor": "blue" } } },
+      "targets": [{ "expr": "valori_process_memory_rss_bytes", "refId": "A" }]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Request throughput by route",
+      "description": "sum by (route) (rate(valori_http_requests_total[5m])). Excludes /metrics and /health (monitoring traffic, not database traffic).",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "decimals": 2,
+          "custom": { "fillOpacity": 12, "lineWidth": 1, "axisSoftMin": 0, "axisSoftMax": 2, "legend": { "displayMode": "table" } }
+        }
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["mean", "max"] } },
+      "targets": [{ "expr": "sum by (route) (rate(valori_http_requests_total[5m]))", "refId": "A", "legendFormat": "{{route}}" }]
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Request latency percentiles",
+      "description": "histogram_quantile over valori_http_request_duration_seconds_bucket, aggregated across all routes. This measures HTTP-handler latency (middleware entry to response), not internal kernel execution time.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": { "defaults": { "unit": "s", "decimals": 3, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "A", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "B", "legendFormat": "p95" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(valori_http_request_duration_seconds_bucket[5m])))", "refId": "C", "legendFormat": "p99" }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Error rate trend",
+      "description": "5xx / total, over time. No data (not 0%) while there is no traffic at all.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "max": 1, "min": 0, "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [{ "expr": "sum(rate(valori_http_requests_total{status_class=\"5xx\"}[5m])) / sum(rate(valori_http_requests_total[5m]))", "refId": "A", "legendFormat": "5xx ratio" }]
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "CPU usage",
+      "description": "valori_process_cpu_percent. Can exceed 100% under multi-threaded load — expected, not a bug.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 16 },
+      "fieldConfig": { "defaults": { "unit": "percent", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [{ "expr": "valori_process_cpu_percent", "refId": "A", "legendFormat": "CPU" }]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "WAL failures (should stay at 0)",
+      "description": "increase(valori_wal_write_failures_total[5m]) + increase(valori_wal_fsync_failures_total[5m]). Defaults to a measured 0 (not \"no data\") once an event log is configured — any nonzero value is a real durability problem. See the Durability dashboard for the full breakdown.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 23 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": { "fillOpacity": 15, "lineWidth": 1 },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 1 }] }
+        }
+      },
+      "targets": [{ "expr": "(increase(valori_wal_write_failures_total[5m]) + increase(valori_wal_fsync_failures_total[5m])) or (vector(0) and on() up{job=\"valori\"})", "refId": "A", "legendFormat": "failures" }]
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "Resident memory trend",
+      "description": "valori_process_memory_rss_bytes over time.",
+      "datasource": { "type": "prometheus", "uid": "valori-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 23 },
+      "fieldConfig": { "defaults": { "unit": "bytes", "custom": { "fillOpacity": 8, "lineWidth": 1 } } },
+      "targets": [{ "expr": "valori_process_memory_rss_bytes", "refId": "A", "legendFormat": "RSS" }]
+    }
+  ]
+}

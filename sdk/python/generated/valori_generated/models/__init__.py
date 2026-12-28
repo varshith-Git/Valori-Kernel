@@ -12,6 +12,7 @@ from .cluster_health_stats import ClusterHealthStats
 from .cluster_proof_response import ClusterProofResponse
 from .cluster_role_response import ClusterRoleResponse
 from .collection_info import CollectionInfo
+from .collection_stats_response import CollectionStatsResponse
 from .community_detect_request import CommunityDetectRequest
 from .community_detect_response import CommunityDetectResponse
 from .community_hit import CommunityHit
@@ -116,6 +117,7 @@ from .multi_search_request_metadata_filter_type_0 import (
 )
 from .multi_search_response import MultiSearchResponse
 from .node_info import NodeInfo
+from .node_stats_response import NodeStatsResponse
 from .operation_detail_response import OperationDetailResponse
 from .operation_detail_response_proof import OperationDetailResponseProof
 from .operation_details import OperationDetails
@@ -129,10 +131,12 @@ from .package_health_status import PackageHealthStatus
 from .partial_search_failure import PartialSearchFailure
 from .pool_stats_schema import PoolStatsSchema
 from .project_data_deletion_error import ProjectDataDeletionError
+from .ready_response import ReadyResponse
 from .receipt import Receipt
 from .receipt_fragment import ReceiptFragment
 from .record_response import RecordResponse
 from .record_response_metadata_type_0 import RecordResponseMetadataType0
+from .replication_info_schema import ReplicationInfoSchema
 from .restore_from_store_request import RestoreFromStoreRequest
 from .restore_from_store_response import RestoreFromStoreResponse
 from .search_hit import SearchHit
@@ -160,6 +164,9 @@ from .stage_metrics_type_4_stage import StageMetricsType4Stage
 from .stage_name import StageName
 from .stage_view import StageView
 from .state_proof_response import StateProofResponse
+from .stats_graph_counts import StatsGraphCounts
+from .stats_index_info import StatsIndexInfo
+from .stats_storage_info import StatsStorageInfo
 from .status_view import StatusView
 from .storage_snapshot_upload_response import StorageSnapshotUploadResponse
 from .structure_node import StructureNode
@@ -208,6 +215,7 @@ __all__ = (
     "ClusterProofResponse",
     "ClusterRoleResponse",
     "CollectionInfo",
+    "CollectionStatsResponse",
     "CommunityDetectRequest",
     "CommunityDetectResponse",
     "CommunityHit",
@@ -304,6 +312,7 @@ __all__ = (
     "MultiSearchRequestMetadataFilterType0",
     "MultiSearchResponse",
     "NodeInfo",
+    "NodeStatsResponse",
     "OperationDetailResponse",
     "OperationDetailResponseProof",
     "OperationDetails",
@@ -317,10 +326,12 @@ __all__ = (
     "PartialSearchFailure",
     "PoolStatsSchema",
     "ProjectDataDeletionError",
+    "ReadyResponse",
     "Receipt",
     "ReceiptFragment",
     "RecordResponse",
     "RecordResponseMetadataType0",
+    "ReplicationInfoSchema",
     "RestoreFromStoreRequest",
     "RestoreFromStoreResponse",
     "SearchHit",
@@ -348,6 +359,9 @@ __all__ = (
     "StageName",
     "StageView",
     "StateProofResponse",
+    "StatsGraphCounts",
+    "StatsIndexInfo",
+    "StatsStorageInfo",
     "StatusView",
     "StorageSnapshotUploadResponse",
     "StructuredClaim",

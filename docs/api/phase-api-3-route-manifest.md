@@ -8,11 +8,11 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 
 ## Totals
 
-- Routes discovered: **105**
-- Public SDK routes: **78**
-- Public routes with `#[utoipa::path]`: **78**
-- Standalone-registered: 97
-- Cluster-registered: 97
+- Routes discovered: **108**
+- Public SDK routes: **81**
+- Public routes with `#[utoipa::path]`: **81**
+- Standalone-registered: 100
+- Cluster-registered: 100
 
 ## By classification
 
@@ -21,7 +21,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `ADMIN` | 7 | no |
 | `DEPRECATED` | 14 | no |
 | `OPERATOR_INTERNAL` | 6 | no |
-| `PUBLIC_SDK` | 77 | yes |
+| `PUBLIC_SDK` | 80 | yes |
 | `PUBLIC_UNAUTH` | 1 | yes |
 
 ## Routes
@@ -40,6 +40,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `GET` | `/metrics` | `metrics_handler` | OPERATOR_INTERNAL | cluster, standalone | — |
 | `GET` | `/operations` | `get_operations` | DEPRECATED | cluster, standalone | — |
 | `GET` | `/operations/:id` | `get_operation_by_id` | DEPRECATED | cluster, standalone | — |
+| `GET` | `/ready` | `readiness_check` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/records` | `insert_record` | DEPRECATED | cluster, standalone | — |
 | `POST` | `/search` | `search` | DEPRECATED | cluster, standalone | — |
 | `GET` | `/timeline` | `get_timeline` | DEPRECATED | standalone | — |
@@ -92,6 +93,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `DELETE` | `/v1/namespaces/:name` | `drop_collection_handler` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/namespaces/:name/index` | `index_lifecycle_status_handler` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/namespaces/:name/index` | `index_lifecycle_create_handler` | PUBLIC_SDK | cluster, standalone | yes |
+| `GET` | `/v1/namespaces/:name/stats` | `collection_stats_handler` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/operations` | `get_operations` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/operations/:id` | `get_operation_by_id` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/operations/:id/execution` | `get_operation_execution` | PUBLIC_SDK | cluster, standalone | yes |
@@ -114,6 +116,7 @@ reads `api/openapi/valori-v1.yaml`, and it never emits OpenAPI.
 | `POST` | `/v1/snapshot/save` | `snapshot_save` | PUBLIC_SDK | cluster, standalone | yes |
 | `POST` | `/v1/snapshot/upload` | `restore` | PUBLIC_SDK | standalone | yes |
 | `POST` | `/v1/soft-delete` | `soft_delete_record` | PUBLIC_SDK | cluster, standalone | yes |
+| `GET` | `/v1/stats` | `node_stats_handler` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/storage/manifest` | `get_manifest` | PUBLIC_SDK | cluster, standalone | yes |
 | `DELETE` | `/v1/storage/project-data` | `delete_project_data` | PUBLIC_SDK | cluster, standalone | yes |
 | `GET` | `/v1/storage/snapshots` | `list_remote_snapshots` | PUBLIC_SDK | cluster, standalone | yes |

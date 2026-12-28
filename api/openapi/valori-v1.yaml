@@ -287,6 +287,79 @@ components:
       - name
       - id
       type: object
+    CollectionStatsResponse:
+      description: |-
+        `GET /v1/namespaces/{name}/stats` — one collection's statistics.
+        Authorization: `AuthContext::authorize_collection(name)` — the same
+        check every other collection-scoped endpoint already uses.
+      properties:
+        created_at:
+          description: |-
+            Not available from `CollectionRegistry` today (no timestamp field
+            exists on it) — `null`, never a fabricated value. See
+            docs/OBSERVABILITY.md's stats section.
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        dimension:
+          format: int32
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        graph:
+          $ref: '#/components/schemas/StatsGraphCounts'
+        index:
+          $ref: '#/components/schemas/StatsIndexInfo'
+        metric:
+          type:
+          - string
+          - 'null'
+        name:
+          description: |-
+            The name the caller requested — mutable, never used as an
+            authorization identity (see `namespace_id` for the immutable one).
+          type: string
+        namespace_id:
+          description: |-
+            The immutable collection identifier. Stable for the collection's
+            entire lifetime; never reused even after the collection is dropped
+            (see docs/OBSERVABILITY.md's "Architecture investigations" §B).
+          format: int32
+          minimum: 0
+          type: integer
+        records:
+          description: |-
+            O(records in this collection) — walks the collection's own
+            per-namespace record list, never the whole database.
+          minimum: 0
+          type: integer
+        schema_version:
+          format: int32
+          minimum: 0
+          type: integer
+        scope:
+          type: string
+        storage:
+          $ref: '#/components/schemas/StatsStorageInfo'
+        updated_at:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - schema_version
+      - scope
+      - name
+      - namespace_id
+      - records
+      - graph
+      - index
+      - storage
+      type: object
     CommunityDetectRequest:
       properties:
         max_iter:
@@ -2689,6 +2762,57 @@ components:
       - kind
       - namespace_id
       type: object
+    NodeStatsResponse:
+      description: |-
+        `GET /v1/stats` — node-wide statistics. Authorization:
+        `AuthContext::authorize_project_wide()` — a collection-scoped key is
+        rejected (403) regardless of its scope tier, exactly like every other
+        project-wide endpoint (snapshot, storage, replication). This is also
+        WP3.6's operator-restricted endpoint: node-wide totals and
+        per-collection totals are two different privilege levels, and this one
+        IS the restricted one.
+      properties:
+        collections:
+          minimum: 0
+          type: integer
+        graph:
+          $ref: '#/components/schemas/StatsGraphCounts'
+        mode:
+          type: string
+        ready:
+          $ref: '#/components/schemas/ReadyResponse'
+        records:
+          minimum: 0
+          type: integer
+        replication:
+          oneOf:
+          - type: 'null'
+          - $ref: '#/components/schemas/ReplicationInfoSchema'
+            description: |-
+              Cluster only — `null` for standalone. `serde_json::Value` at runtime
+              (built from live Raft metrics, not a struct worth naming beyond this
+              endpoint) — `ReplicationInfoSchema` mirrors its shape for the
+              generated OpenAPI contract, same pattern as `HealthResponse`'s
+              `records`/`nodes`/`edges` sub-objects above. Asserted against the
+              runtime shape by `tests/api_contract.rs`.
+        schema_version:
+          format: int32
+          minimum: 0
+          type: integer
+        scope:
+          type: string
+        storage:
+          $ref: '#/components/schemas/UsageStorage'
+      required:
+      - schema_version
+      - scope
+      - mode
+      - collections
+      - records
+      - graph
+      - storage
+      - ready
+      type: object
     OperationDetailResponse:
       properties:
         collection:
@@ -3000,6 +3124,28 @@ components:
       - key
       - error
       type: object
+    ReadyResponse:
+      description: |-
+        Minimal, intentionally small response — never carries filesystem paths,
+        credentials, cluster topology, customer identifiers, or any other
+        diagnostic detail beyond "can this node serve traffic right now, and if
+        not, which of a small closed set of reasons."
+      properties:
+        ready:
+          type: boolean
+        reason:
+          description: |-
+            `None` when `ready` is true. One of a closed set when false:
+            `"capacity_full"` (standalone, a kernel pool is at 100%),
+            `"catching_up"` (cluster, local apply has not yet reached the
+            startup-committed index), `"no_leader"` (cluster, no leader is
+            currently visible).
+          type:
+          - string
+          - 'null'
+      required:
+      - ready
+      type: object
     Receipt:
       description: |-
         The unified proof of one completed Operation, as it crosses the wire.
@@ -3173,6 +3319,27 @@ components:
       - id
       - vector
       - tag
+      type: object
+    ReplicationInfoSchema:
+      description: |-
+        Mirrors `NodeStatsResponse.replication`'s actual runtime shape
+        (cluster mode only) — see that field's doc comment.
+      properties:
+        leader:
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        role:
+          type: string
+        term:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+      - role
+      - term
       type: object
     RequestId:
       description: '16-byte client idempotency token. A replay returns the record the first request created, with `deduplicated: true`.'
@@ -3692,6 +3859,78 @@ components:
           type: string
       required:
       - final_state_hash
+      type: object
+    StatsGraphCounts:
+      properties:
+        edges:
+          description: |-
+            `null` when not available without an expensive, disproportionate
+            computation for this scope — see the field's use site for which
+            scope and why (collection-scoped edge counts specifically; node-wide
+            edge counts ARE available, at the same cost `/health` already pays).
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+        nodes:
+          minimum: 0
+          type: integer
+      required:
+      - nodes
+      type: object
+    StatsIndexInfo:
+      properties:
+        index_type:
+          description: '`null` when no index is configured (brute-force/exact search).'
+          type:
+          - string
+          - 'null'
+        ready:
+          description: True once a generation is actively serving searches.
+          type: boolean
+      required:
+      - ready
+      type: object
+    StatsStorageInfo:
+      description: |-
+        Phase 3 WP3.5 — storage accounting. Deliberately narrow: these are the
+        only two fields in WP3.5's candidate list ("logical vector payload
+        bytes", "metadata payload bytes") this data model can compute EXACTLY,
+        in O(this collection's own record count) — summed in the same pass
+        `records`/`graph.nodes` already walk, not a second traversal. Everything
+        else in that list (graph storage, index storage, per-namespace physical
+        database/WAL/snapshot storage) genuinely requires either a whole-database
+        scan this phase's brief forbids, or a storage-layer redesign this phase's
+        brief explicitly defers — see docs/OBSERVABILITY.md's statistics section.
+        `physical_storage_bytes` is always `null`: WAL/snapshot artifacts are
+        shared across every collection in the project, so there is no exact
+        per-collection physical byte count to report, and this phase does not
+        estimate one by proportional multiplication (explicitly forbidden —
+        inaccurate across differing dimensions/metadata sizes/indexes/graph
+        structure).
+      properties:
+        logical_vector_bytes:
+          description: |-
+            Exact: sum of `vector.len() * 4` (Q16.16 = 4 bytes/dimension) across
+            every live record in this collection.
+          format: int64
+          minimum: 0
+          type: integer
+        metadata_bytes:
+          description: 'Exact: sum of each live record''s stored metadata length, in bytes.'
+          format: int64
+          minimum: 0
+          type: integer
+        physical_storage_bytes:
+          description: Always `null` today — see this struct's own doc comment.
+          format: int64
+          minimum: 0
+          type:
+          - integer
+          - 'null'
+      required:
+      - logical_vector_bytes
+      - metadata_bytes
       type: object
     StatusView:
       properties:
@@ -4521,6 +4760,28 @@ paths:
           description: At least one kernel pool is at 100% capacity (standalone), or this node sees no elected leader (cluster). The body is the same HealthResponse; branch on `status`.
       security: []
       summary: Node health and capacity snapshot
+      tags:
+      - meta
+      x-sdk: true
+  /ready:
+    get:
+      description: 'Always unauthenticated, independent of Prometheus/Grafana/Alloy — same rationale as /health. Distinct from /health: /health reports capacity (never 503s standalone below 100% pool fill); /ready answers only ''should a load balancer send traffic here right now.'' Standalone recovery (WAL/snapshot/event-log replay) completes before the HTTP listener ever binds, so there is no post-bind ''still starting up'' window to report here — capacity is the only dimension that applies.'
+      operationId: get_ready
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+          description: Ready to serve
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReadyResponse'
+          description: A kernel pool is at 100% capacity
+      security: []
+      summary: Whether this node can serve traffic right now
       tags:
       - meta
       x-sdk: true
@@ -6485,6 +6746,49 @@ paths:
       - index
       x-required-scope: read_write
       x-sdk: true
+  /v1/namespaces/{name}/stats:
+    get:
+      description: records/graph.nodes are O(this collection's own size), never a whole-database scan. graph.edges, created_at, and updated_at are `null` — not available without either an expensive whole-graph scan (edges) or a field this data model doesn't carry yet (timestamps). See docs/OBSERVABILITY.md's statistics section.
+      operationId: get_collection_stats
+      parameters:
+      - description: Collection name
+        in: path
+        name: name
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CollectionStatsResponse'
+          description: Collection statistics
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`.'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'The presented key authenticated but its scope does not satisfy this operation''s `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`.'
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: No such collection
+      security:
+      - BearerAuth: []
+      summary: One collection's statistics
+      tags:
+      - collections
+      x-required-scope: read_only
+      x-sdk: true
   /v1/operations:
     get:
       description: Derived from the BLAKE3-chained event log. `id` is the canonical string identity (Phase API-3 §13).
@@ -7330,6 +7634,36 @@ paths:
       tags:
       - records
       x-required-scope: read_write
+      x-sdk: true
+  /v1/stats:
+    get:
+      description: A collection-scoped key is rejected (403) regardless of its scope tier — this endpoint, unlike the legacy /v1/usage, enforces `authorize_project_wide()`. Reuses the same measurements /health and /v1/usage already compute (no duplicated accounting).
+      operationId: get_node_stats
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeStatsResponse'
+          description: Node-wide statistics
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'Missing or invalid credentials. The auth middleware rejects the request before the handler runs; `attach_error_code` renders the rejection as a canonical `ApiError` with `code: "unauthorized"`.'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+          description: 'The presented key authenticated but its scope does not satisfy this operation''s `x-required-scope`. Rendered as a canonical `ApiError` with `code: "forbidden"`.'
+      security:
+      - BearerAuth: []
+      summary: Node-wide statistics (project-wide / operator scope only)
+      tags:
+      - meta
+      x-required-scope: read_only
       x-sdk: true
   /v1/storage/manifest:
     get:

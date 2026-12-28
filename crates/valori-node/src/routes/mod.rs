@@ -39,6 +39,7 @@ pub mod memory;
 pub mod meta;
 pub mod query_planner;
 pub mod records;
+pub mod stats;
 
 #[cfg_attr(feature = "utoipa", utoipa::path(
     get,

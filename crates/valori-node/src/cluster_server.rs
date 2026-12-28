@@ -821,6 +821,14 @@ async fn cluster_auth_guard(
     Err(StatusCode::UNAUTHORIZED)
 }
 
+/// Phase 2 WP2.1: the private metrics listener's router — `/metrics` only,
+/// reusing the exact same (stateless) handler the public router used to
+/// carry. See `server::build_metrics_only_router`'s doc comment and
+/// `main.rs`/docs/OBSERVABILITY.md for when this is spawned.
+pub fn build_metrics_only_router() -> Router {
+    Router::new().route("/metrics", get(metrics))
+}
+
 /// The full router a cluster node serves: data plane + management plane.
 pub fn build_cluster_router(
     handle: &ClusterHandle,
@@ -928,6 +936,7 @@ pub fn build_cluster_router_with_keys(
     // ── Public routes (no auth) ───────────────────────────────────────────────
     let public = Router::new()
         .route("/health", get(health))
+        .route("/ready", get(readiness_check))
         .route("/metrics", get(metrics))
         .with_state(state.clone());
 
@@ -953,7 +962,9 @@ pub fn build_cluster_router_with_keys(
             "/v1/namespaces/:name/index",
             post(cluster_index_lifecycle_create).get(cluster_index_lifecycle_status),
         )
+        .route("/v1/namespaces/:name/stats", get(collection_stats_handler))
         .route("/v1/usage", get(usage))
+        .route("/v1/stats", get(node_stats_handler))
         .route("/v1/proof/state", get(state_proof))
         .route("/v1/proof/event-log", get(event_log_proof))
         .route("/v1/cluster/proof", get(cluster_proof))
@@ -1119,6 +1130,11 @@ pub fn build_cluster_router_with_keys(
     if let Some(cors) = make_cors_layer() {
         router = router.layer(cors);
     }
+    // Phase 2 WP2.2: same shared middleware as the standalone router — see
+    // `http_metrics.rs`'s module doc.
+    router = router.layer(axum::middleware::from_fn(
+        crate::http_metrics::http_metrics_middleware,
+    ));
     router
 }
 
@@ -1341,6 +1357,40 @@ async fn health(State(state): State<DataPlaneState>) -> Response {
     (status_code, Json(resp)).into_response()
 }
 
+/// `GET /ready` — see `server::readiness_check`'s doc comment for the
+/// /health-vs-/ready distinction. Cluster-specific: reuses the existing
+/// startup `ReadinessGate` (has this node's local apply caught up to the
+/// committed index it knew at boot) AND the same "is a leader currently
+/// visible" condition /health already uses — a node can be individually
+/// caught up while the cluster as a whole has no leader (e.g. mid-election),
+/// in which case it is not yet safe to call "ready to serve."
+/// Shared by `readiness_check` and `StatsOps::node_stats` (WP3.6: "Prometheus
+/// and JSON statistics should consume shared underlying measurements") so
+/// the readiness decision is computed in exactly one place.
+fn compute_readiness(state: &DataPlaneState) -> crate::api::ReadyResponse {
+    let no_leader = state.raft.metrics().borrow().current_leader.is_none();
+    let catching_up = state.readiness.check(&state.raft).is_err();
+
+    let (ready, reason) = if catching_up {
+        (false, Some("catching_up".to_string()))
+    } else if no_leader {
+        (false, Some("no_leader".to_string()))
+    } else {
+        (true, None)
+    };
+    crate::api::ReadyResponse { ready, reason }
+}
+
+async fn readiness_check(State(state): State<DataPlaneState>) -> Response {
+    let resp = compute_readiness(&state);
+    let status_code = if resp.ready {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status_code, Json(resp)).into_response()
+}
+
 // ── Shared Raft write helper ──────────────────────────────────────────────────
 
 /// Submit a `ClientRequest` to the Raft leader and map the response.
@@ -1447,6 +1497,7 @@ async fn insert_record(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<InsertRequest>,
 ) -> Response {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("insert");
     if ctx
         .authorize_collection_opt(req.collection.as_deref())
         .is_err()
@@ -1544,6 +1595,13 @@ async fn insert_record(
         sequence,
         timestamp,
     );
+    vop.mark_success();
+    if !resp.deduplicated {
+        // Idempotent replay (deduplicated by the Raft state machine's
+        // request_id table) must not inflate the mutation counter — see
+        // vector_metrics.rs's module doc.
+        metrics::counter!("valori_vector_inserted_records_total", 1u64);
+    }
     (
         StatusCode::OK,
         Json(InsertResponse {
@@ -1758,6 +1816,7 @@ async fn search(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<SearchRequest>,
 ) -> Response {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("search");
     // WP3 §3: as_of/as_of_log_index (point-in-time search) has no cluster
     // equivalent — reject explicitly rather than silently searching current
     // state and letting the caller believe they got a historical answer.
@@ -2060,6 +2119,8 @@ async fn search(
         );
     }
 
+    vop.mark_success();
+    metrics::histogram!("valori_vector_search_result_count", results.len() as f64);
     (
         StatusCode::OK,
         Json(serde_json::json!({ "results": results })),
@@ -2642,6 +2703,7 @@ async fn update_record_metadata(
     Query(q): Query<crate::routes::graph::CollectionQuery>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, Response> {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("update");
     ctx.authorize_collection_opt(q.collection.as_deref())
         .map_err(|_| crate::error_codes::forbidden())?;
     let ns = match state.sm.resolve_namespace(q.collection.as_deref()).await {
@@ -2685,6 +2747,7 @@ async fn update_record_metadata(
         },
     )
     .await?;
+    vop.mark_success();
     Ok(Json(serde_json::json!({ "ok": true, "id": id })))
 }
 
@@ -2729,6 +2792,7 @@ async fn batch_insert(
     axum::Extension(receipts): axum::Extension<Arc<valori_effect::ReceiptStore>>,
     Json(req): Json<BatchInsertRequest>,
 ) -> Response {
+    let mut vop = crate::vector_metrics::VectorOpGuard::new("batch_insert");
     if ctx
         .authorize_collection_opt(req.collection.as_deref())
         .is_err()
@@ -2846,6 +2910,9 @@ async fn batch_insert(
             state_after,
         );
     }
+    vop.mark_success();
+    metrics::counter!("valori_vector_inserted_records_total", ids.len() as u64);
+    metrics::histogram!("valori_vector_batch_size", ids.len() as f64);
     (StatusCode::OK, Json(serde_json::json!({ "ids": ids }))).into_response()
 }
 
@@ -2905,6 +2972,7 @@ async fn state_proof(
     }
     let hash = state.sm.state_hash().await;
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "state");
     (
         StatusCode::OK,
         Json(serde_json::json!({ "final_state_hash": hex })),
@@ -2946,6 +3014,7 @@ async fn cluster_proof(State(state): State<DataPlaneState>) -> Response {
     let m = state.raft.metrics().borrow().clone();
     let hash = state.sm.state_hash().await;
     let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "state");
     (
         StatusCode::OK,
         Json(ClusterProofResponse {
@@ -2986,6 +3055,9 @@ async fn event_log_proof(
                     shard_id.0.to_string(),
                     serde_json::json!({ "event_log_hash": hex }),
                 );
+                // One generation per shard actually hashed — a partial
+                // failure on another shard must not inflate or hide this.
+                metrics::counter!("valori_proofs_generated_total", 1u64, "kind" => "event_log");
             }
             Err(e) => {
                 shards.insert(
@@ -3992,6 +4064,129 @@ async fn cluster_index_lifecycle_status(
     Path(name): Path<String>,
 ) -> Response {
     crate::routes::index_lifecycle::get_index_status(&state, &name).await
+}
+
+// ── Phase 3: statistics API ──────────────────────────────────────────────────
+//
+// Collection-scoped reads go through `state.sm` (shard 0) directly, the same
+// shortcut `IndexOps`/`snapshot_records_for_build` above already take — see
+// `shard_for`'s own doc comment: shard-routing is wired for a deliberately
+// narrow set of endpoints in this codebase, not universally. A namespace
+// whose data actually lives on a non-zero shard gets inaccurate collection
+// stats today for exactly the same pre-existing reason index-lifecycle
+// reads do; not a new gap this phase introduces, and not fixed here (out of
+// proportion to a stats-API phase). Node-wide stats below sum across every
+// shard correctly, following `usage()`'s own established pattern.
+#[async_trait::async_trait]
+impl crate::routes::stats::StatsOps for DataPlaneState {
+    async fn resolve_collection(&self, name: &str) -> Option<u16> {
+        self.sm.resolve_namespace(Some(name)).await
+    }
+
+    async fn collection_stats(
+        &self,
+        namespace_id: u16,
+    ) -> crate::routes::stats::CollectionStatsData {
+        let (records, graph_nodes, logical_vector_bytes, metadata_bytes) = self
+            .sm
+            .with_state(|s| {
+                let mut records = 0usize;
+                let mut vector_bytes = 0u64;
+                let mut meta_bytes = 0u64;
+                for rec in s.iter_records_in_ns(namespace_id) {
+                    records += 1;
+                    vector_bytes += (rec.vector.len() as u64) * 4;
+                    meta_bytes += rec.metadata.as_ref().map(|m| m.len() as u64).unwrap_or(0);
+                }
+                (
+                    records,
+                    s.node_count_in_ns(namespace_id),
+                    vector_bytes,
+                    meta_bytes,
+                )
+            })
+            .await;
+        let config = self.sm.namespace_config(namespace_id).await;
+        let desired_index = self.sm.namespace_desired_index(namespace_id).await;
+        let index_state =
+            crate::routes::index_lifecycle::IndexOps::get_index_state(self, namespace_id).await;
+        crate::routes::stats::CollectionStatsData {
+            namespace_id,
+            records,
+            dimension: config.map(|c| c.dim),
+            metric: config.map(|c| c.metric.as_str().to_string()),
+            graph_nodes,
+            logical_vector_bytes,
+            metadata_bytes,
+            index_type: desired_index.map(|k| k.as_str().to_string()),
+            index_ready: index_state.active_generation.is_some(),
+        }
+    }
+
+    async fn node_stats(&self) -> crate::routes::stats::NodeStatsData {
+        let mut records: u64 = 0;
+        let mut graph_nodes: u64 = 0;
+        let mut graph_edges: u64 = 0;
+        for shard in self.shards.values() {
+            let (r, n, e) = shard
+                .state_machine
+                .with_state(|s| {
+                    (
+                        s.record_count() as u64,
+                        s.node_count() as u64,
+                        s.edge_count() as u64,
+                    )
+                })
+                .await;
+            records += r;
+            graph_nodes += n;
+            graph_edges += e;
+        }
+        let collections = self.sm.list_namespaces().await.len();
+        let mut event_log_bytes: u64 = 0;
+        for path in self.shard_event_log_paths.values() {
+            event_log_bytes += sum_log_and_archives(path.clone());
+        }
+        crate::routes::stats::NodeStatsData {
+            mode: "cluster",
+            collections,
+            records: records as usize,
+            graph_nodes: graph_nodes as usize,
+            graph_edges: graph_edges as usize,
+            event_log_bytes,
+            // Cluster-mode snapshots are Raft's own log-compaction
+            // mechanism, not a single stat-able file — same documented
+            // scope limit as the existing cluster usage() handler.
+            snapshot_bytes: 0,
+            ready: compute_readiness(self),
+            replication: Some(serde_json::json!({
+                "leader": self.raft.metrics().borrow().current_leader,
+                "role": format!("{:?}", self.raft.metrics().borrow().state),
+                "term": self.raft.metrics().borrow().current_term,
+            })),
+        }
+    }
+}
+
+async fn collection_stats_handler(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+    Path(name): Path<String>,
+) -> Response {
+    match crate::routes::stats::collection_stats(&state, &ctx, &name).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
+    }
+}
+
+async fn node_stats_handler(
+    State(state): State<DataPlaneState>,
+    Extension(ctx): Extension<crate::api_keys::AuthContext>,
+) -> Response {
+    match crate::routes::stats::node_stats(&state, &ctx).await {
+        Ok(json) => json.into_response(),
+        Err(resp) => resp,
+    }
 }
 
 // ── C4.2 & C4.3: Cluster memory domain implementation ────────────────────────
@@ -7504,7 +7699,10 @@ async fn cluster_get_latest_receipt(
         return crate::error_codes::forbidden();
     }
     match store.latest() {
-        Some(r) => Json(serde_json::json!({"ok": true, "receipt": r})).into_response(),
+        Some(r) => {
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Json(serde_json::json!({"ok": true, "receipt": r})).into_response()
+        }
         None => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": "no receipt available yet"})),
@@ -7522,7 +7720,10 @@ async fn cluster_get_receipt_by_id(
         return crate::error_codes::forbidden();
     }
     match store.get(&id) {
-        Some(r) => Json(serde_json::json!({"ok": true, "receipt": r})).into_response(),
+        Some(r) => {
+            metrics::counter!("valori_proofs_served_total", 1u64, "kind" => "receipt");
+            Json(serde_json::json!({"ok": true, "receipt": r})).into_response()
+        }
         None => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({"error": format!("receipt '{}' not found", id)})),

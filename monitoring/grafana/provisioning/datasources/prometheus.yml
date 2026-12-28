@@ -1,0 +1,23 @@
+# Valori — Grafana datasource provisioning (Phase 4 WP4.4).
+# Copyright (c) 2025 Varshith Gudur. Dual-licensed under MIT OR Apache-2.0.
+#
+# Automatically configures the Prometheus datasource on every container
+# start — no manual "Add data source" click required. The fixed `uid` is
+# what lets every dashboard JSON in monitoring/grafana/dashboards/ reference
+# this datasource by a stable id instead of Grafana's auto-generated one,
+# which would differ across installs and break every panel's datasource
+# link on a fresh `docker compose up`.
+
+apiVersion: 1
+
+datasources:
+  - name: Valori Prometheus
+    uid: valori-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST

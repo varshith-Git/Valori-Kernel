@@ -197,6 +197,78 @@ export interface CollectionInfo {
   record_count?: number | null;
 }
 
+/**
+ * `GET /v1/namespaces/{name}/stats` — one collection's statistics.
+ * Authorization: `AuthContext::authorize_collection(name)` — the same
+ * check every other collection-scoped endpoint already uses.
+ */
+export interface CollectionStatsResponse {
+  /**
+   * Not available from `CollectionRegistry` today (no timestamp field
+   * exists on it) — `null`, never a fabricated value. See
+   * docs/OBSERVABILITY.md's stats section.
+   * @format int64
+   * @min 0
+   */
+  created_at?: number | null;
+  /**
+   * @format int32
+   * @min 0
+   */
+  dimension?: number | null;
+  graph: StatsGraphCounts;
+  index: StatsIndexInfo;
+  metric?: string | null;
+  /**
+   * The name the caller requested — mutable, never used as an
+   * authorization identity (see `namespace_id` for the immutable one).
+   */
+  name: string;
+  /**
+   * The immutable collection identifier. Stable for the collection's
+   * entire lifetime; never reused even after the collection is dropped
+   * (see docs/OBSERVABILITY.md's "Architecture investigations" §B).
+   * @format int32
+   * @min 0
+   */
+  namespace_id: number;
+  /**
+   * O(records in this collection) — walks the collection's own
+   * per-namespace record list, never the whole database.
+   * @min 0
+   */
+  records: number;
+  /**
+   * @format int32
+   * @min 0
+   */
+  schema_version: number;
+  scope: string;
+  /**
+   * Phase 3 WP3.5 — storage accounting. Deliberately narrow: these are the
+   * only two fields in WP3.5's candidate list ("logical vector payload
+   * bytes", "metadata payload bytes") this data model can compute EXACTLY,
+   * in O(this collection's own record count) — summed in the same pass
+   * `records`/`graph.nodes` already walk, not a second traversal. Everything
+   * else in that list (graph storage, index storage, per-namespace physical
+   * database/WAL/snapshot storage) genuinely requires either a whole-database
+   * scan this phase's brief forbids, or a storage-layer redesign this phase's
+   * brief explicitly defers — see docs/OBSERVABILITY.md's statistics section.
+   * `physical_storage_bytes` is always `null`: WAL/snapshot artifacts are
+   * shared across every collection in the project, so there is no exact
+   * per-collection physical byte count to report, and this phase does not
+   * estimate one by proportional multiplication (explicitly forbidden —
+   * inaccurate across differing dimensions/metadata sizes/indexes/graph
+   * structure).
+   */
+  storage: StatsStorageInfo;
+  /**
+   * @format int64
+   * @min 0
+   */
+  updated_at?: number | null;
+}
+
 export interface CommunityDetectRequest {
   /**
    * @format int32
@@ -1807,6 +1879,48 @@ export interface NodeInfo {
   record_id?: number | null;
 }
 
+/**
+ * `GET /v1/stats` — node-wide statistics. Authorization:
+ * `AuthContext::authorize_project_wide()` — a collection-scoped key is
+ * rejected (403) regardless of its scope tier, exactly like every other
+ * project-wide endpoint (snapshot, storage, replication). This is also
+ * WP3.6's operator-restricted endpoint: node-wide totals and
+ * per-collection totals are two different privilege levels, and this one
+ * IS the restricted one.
+ */
+export interface NodeStatsResponse {
+  /** @min 0 */
+  collections: number;
+  graph: StatsGraphCounts;
+  mode: string;
+  /**
+   * Minimal, intentionally small response — never carries filesystem paths,
+   * credentials, cluster topology, customer identifiers, or any other
+   * diagnostic detail beyond "can this node serve traffic right now, and if
+   * not, which of a small closed set of reasons."
+   */
+  ready: ReadyResponse;
+  /** @min 0 */
+  records: number;
+  /**
+   * Cluster only — `null` for standalone. `serde_json::Value` at runtime
+   * (built from live Raft metrics, not a struct worth naming beyond this
+   * endpoint) — `ReplicationInfoSchema` mirrors its shape for the
+   * generated OpenAPI contract, same pattern as `HealthResponse`'s
+   * `records`/`nodes`/`edges` sub-objects above. Asserted against the
+   * runtime shape by `tests/api_contract.rs`.
+   */
+  replication?: null | ReplicationInfoSchema;
+  /**
+   * @format int32
+   * @min 0
+   */
+  schema_version: number;
+  scope: string;
+  /** The `storage` sub-object of `GET /v1/usage`. */
+  storage: UsageStorage;
+}
+
 export interface OperationDetailResponse {
   collection: string;
   /** Canonical v1 operation identity. Always a string (§13). */
@@ -2032,6 +2146,24 @@ export interface ProjectDataDeletionError {
 }
 
 /**
+ * Minimal, intentionally small response — never carries filesystem paths,
+ * credentials, cluster topology, customer identifiers, or any other
+ * diagnostic detail beyond "can this node serve traffic right now, and if
+ * not, which of a small closed set of reasons."
+ */
+export interface ReadyResponse {
+  ready: boolean;
+  /**
+   * `None` when `ready` is true. One of a closed set when false:
+   * `"capacity_full"` (standalone, a kernel pool is at 100%),
+   * `"catching_up"` (cluster, local apply has not yet reached the
+   * startup-committed index), `"no_leader"` (cluster, no leader is
+   * currently visible).
+   */
+  reason?: string | null;
+}
+
+/**
  * The unified proof of one completed Operation, as it crosses the wire.
  *
  * Mirrors [`valori_effect::Receipt`], which lives in a crate with no `utoipa`
@@ -2154,6 +2286,24 @@ export interface RecordResponse {
    * Round-tripping is lossy at the Q16.16 quantum, by design.
    */
   vector: number[];
+}
+
+/**
+ * Mirrors `NodeStatsResponse.replication`'s actual runtime shape
+ * (cluster mode only) — see that field's doc comment.
+ */
+export interface ReplicationInfoSchema {
+  /**
+   * @format int64
+   * @min 0
+   */
+  leader?: number | null;
+  role: string;
+  /**
+   * @format int64
+   * @min 0
+   */
+  term: number;
 }
 
 /** 16-byte client idempotency token. A replay returns the record the first request created, with `deduplicated: true`. */
@@ -2509,6 +2659,65 @@ export interface StageView {
 export interface StateProofResponse {
   /** 64 lowercase hex characters (32 bytes). */
   final_state_hash: string;
+}
+
+export interface StatsGraphCounts {
+  /**
+   * `null` when not available without an expensive, disproportionate
+   * computation for this scope — see the field's use site for which
+   * scope and why (collection-scoped edge counts specifically; node-wide
+   * edge counts ARE available, at the same cost `/health` already pays).
+   * @min 0
+   */
+  edges?: number | null;
+  /** @min 0 */
+  nodes: number;
+}
+
+export interface StatsIndexInfo {
+  /** `null` when no index is configured (brute-force/exact search). */
+  index_type?: string | null;
+  /** True once a generation is actively serving searches. */
+  ready: boolean;
+}
+
+/**
+ * Phase 3 WP3.5 — storage accounting. Deliberately narrow: these are the
+ * only two fields in WP3.5's candidate list ("logical vector payload
+ * bytes", "metadata payload bytes") this data model can compute EXACTLY,
+ * in O(this collection's own record count) — summed in the same pass
+ * `records`/`graph.nodes` already walk, not a second traversal. Everything
+ * else in that list (graph storage, index storage, per-namespace physical
+ * database/WAL/snapshot storage) genuinely requires either a whole-database
+ * scan this phase's brief forbids, or a storage-layer redesign this phase's
+ * brief explicitly defers — see docs/OBSERVABILITY.md's statistics section.
+ * `physical_storage_bytes` is always `null`: WAL/snapshot artifacts are
+ * shared across every collection in the project, so there is no exact
+ * per-collection physical byte count to report, and this phase does not
+ * estimate one by proportional multiplication (explicitly forbidden —
+ * inaccurate across differing dimensions/metadata sizes/indexes/graph
+ * structure).
+ */
+export interface StatsStorageInfo {
+  /**
+   * Exact: sum of `vector.len() * 4` (Q16.16 = 4 bytes/dimension) across
+   * every live record in this collection.
+   * @format int64
+   * @min 0
+   */
+  logical_vector_bytes: number;
+  /**
+   * Exact: sum of each live record's stored metadata length, in bytes.
+   * @format int64
+   * @min 0
+   */
+  metadata_bytes: number;
+  /**
+   * Always `null` today — see this struct's own doc comment.
+   * @format int64
+   * @min 0
+   */
+  physical_storage_bytes?: number | null;
 }
 
 export interface StatusView {
@@ -3255,6 +3464,23 @@ export class GeneratedApi<SecurityDataType extends unknown> {
         ...params,
       }),
   };
+  ready = {
+    /**
+     * @description Always unauthenticated, independent of Prometheus/Grafana/Alloy — same rationale as /health. Distinct from /health: /health reports capacity (never 503s standalone below 100% pool fill); /ready answers only 'should a load balancer send traffic here right now.' Standalone recovery (WAL/snapshot/event-log replay) completes before the HTTP listener ever binds, so there is no post-bind 'still starting up' window to report here — capacity is the only dimension that applies.
+     *
+     * @tags meta
+     * @name GetReady
+     * @summary Whether this node can serve traffic right now
+     * @request GET:/ready
+     */
+    getReady: (params: RequestParams = {}) =>
+      this.http.request<ReadyResponse, ReadyResponse>({
+        path: `/ready`,
+        method: "GET",
+        format: "json",
+        ...params,
+      }),
+  };
   v1 = {
     /**
      * @description `path` is a local path on this node. The segment must already be sealed — archiving the live segment is rejected.
@@ -3684,6 +3910,24 @@ export class GeneratedApi<SecurityDataType extends unknown> {
       }),
 
     /**
+     * @description records/graph.nodes are O(this collection's own size), never a whole-database scan. graph.edges, created_at, and updated_at are `null` — not available without either an expensive whole-graph scan (edges) or a field this data model doesn't carry yet (timestamps). See docs/OBSERVABILITY.md's statistics section.
+     *
+     * @tags collections
+     * @name GetCollectionStats
+     * @summary One collection's statistics
+     * @request GET:/v1/namespaces/{name}/stats
+     * @secure
+     */
+    getCollectionStats: (name: string, params: RequestParams = {}) =>
+      this.http.request<CollectionStatsResponse, ApiError>({
+        path: `/v1/namespaces/${name}/stats`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
      * @description The receipt primitive: the BLAKE3 hash of the event log, the final state hash, and the committed height. Feed it to `valori-verify` to replay and re-derive the chain independently. Requires `VALORI_EVENT_LOG_PATH`.
      *
      * @tags proof
@@ -3835,6 +4079,24 @@ export class GeneratedApi<SecurityDataType extends unknown> {
     getModelsHealth: (params: RequestParams = {}) =>
       this.http.request<SystemHealth, ApiError>({
         path: `/v1/models/health`,
+        method: "GET",
+        secure: true,
+        format: "json",
+        ...params,
+      }),
+
+    /**
+     * @description A collection-scoped key is rejected (403) regardless of its scope tier — this endpoint, unlike the legacy /v1/usage, enforces `authorize_project_wide()`. Reuses the same measurements /health and /v1/usage already compute (no duplicated accounting).
+     *
+     * @tags meta
+     * @name GetNodeStats
+     * @summary Node-wide statistics (project-wide / operator scope only)
+     * @request GET:/v1/stats
+     * @secure
+     */
+    getNodeStats: (params: RequestParams = {}) =>
+      this.http.request<NodeStatsResponse, ApiError>({
+        path: `/v1/stats`,
         method: "GET",
         secure: true,
         format: "json",

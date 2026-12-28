@@ -4,19 +4,19 @@
   "contract": "api/openapi/valori-v1.yaml",
   "openapi_version": "3.1.0",
   "totals": {
-    "public_operations": 77,
-    "complete": 77,
+    "public_operations": 81,
+    "complete": 81,
     "incomplete": 0,
     "operations_with_request_body": 39,
     "complete_requests": 39,
     "incomplete_requests": 0,
-    "complete_responses": 77,
+    "complete_responses": 81,
     "incomplete_responses": 0,
     "untyped_parameters": 0,
     "parameter_mismatches": 0,
     "error_contract_defects": 0,
     "errors_without_body": 0,
-    "errors_not_api_error": 2,
+    "errors_not_api_error": 3,
     "security_mismatches": 0,
     "unresolved_handlers": 0,
     "untyped_schema_properties": 0
@@ -71,6 +71,58 @@
       "findings": [],
       "notes": [
         "error 503 carries the typed HealthResponse document rather than ApiError (deliberate status-report body)"
+      ],
+      "completeness_status": "COMPLETE"
+    },
+    {
+      "operationId": "get_ready",
+      "method": "GET",
+      "path": "/ready",
+      "classification": "PUBLIC_SDK",
+      "handler": "readiness_check",
+      "source_file": "crates/valori-node/src/server.rs",
+      "modes": [
+        "cluster",
+        "standalone"
+      ],
+      "security": "NONE",
+      "required_scope": null,
+      "path_parameters": [],
+      "query_parameters": [],
+      "header_parameters": [],
+      "untyped_parameters": [],
+      "request_body_present": false,
+      "request_media_type": null,
+      "request_schema": null,
+      "request_body_required": null,
+      "has_untyped_request": false,
+      "success_response_schema": {
+        "200": "ReadyResponse"
+      },
+      "error_response_schemas": {
+        "503": "ReadyResponse"
+      },
+      "success_statuses": [
+        "200"
+      ],
+      "error_statuses": [
+        "503"
+      ],
+      "has_untyped_success": false,
+      "untyped_success_statuses": [],
+      "errors_without_body": [],
+      "errors_not_api_error": [
+        "503"
+      ],
+      "source_crosscheck": {
+        "has_body_extractor": false,
+        "has_query_extractor": false,
+        "has_path_extractor": false,
+        "has_header_extractor": false
+      },
+      "findings": [],
+      "notes": [
+        "error 503 carries the typed ReadyResponse document rather than ApiError (deliberate status-report body)"
       ],
       "completeness_status": "COMPLETE"
     },
@@ -2390,6 +2442,62 @@
       "completeness_status": "COMPLETE"
     },
     {
+      "operationId": "get_collection_stats",
+      "method": "GET",
+      "path": "/v1/namespaces/{name}/stats",
+      "classification": "PUBLIC_SDK",
+      "handler": "collection_stats_handler",
+      "source_file": "crates/valori-node/src/server.rs",
+      "modes": [
+        "cluster",
+        "standalone"
+      ],
+      "security": [
+        "BearerAuth"
+      ],
+      "required_scope": "read_only",
+      "path_parameters": [
+        "name"
+      ],
+      "query_parameters": [],
+      "header_parameters": [],
+      "untyped_parameters": [],
+      "request_body_present": false,
+      "request_media_type": null,
+      "request_schema": null,
+      "request_body_required": null,
+      "has_untyped_request": false,
+      "success_response_schema": {
+        "200": "CollectionStatsResponse"
+      },
+      "error_response_schemas": {
+        "401": "ApiError",
+        "403": "ApiError",
+        "404": "ApiError"
+      },
+      "success_statuses": [
+        "200"
+      ],
+      "error_statuses": [
+        "401",
+        "403",
+        "404"
+      ],
+      "has_untyped_success": false,
+      "untyped_success_statuses": [],
+      "errors_without_body": [],
+      "errors_not_api_error": [],
+      "source_crosscheck": {
+        "has_body_extractor": false,
+        "has_query_extractor": false,
+        "has_path_extractor": true,
+        "has_header_extractor": false
+      },
+      "findings": [],
+      "notes": [],
+      "completeness_status": "COMPLETE"
+    },
+    {
       "operationId": "list_operations",
       "method": "GET",
       "path": "/v1/operations",
@@ -3449,6 +3557,58 @@
       "completeness_status": "COMPLETE"
     },
     {
+      "operationId": "get_node_stats",
+      "method": "GET",
+      "path": "/v1/stats",
+      "classification": "PUBLIC_SDK",
+      "handler": "node_stats_handler",
+      "source_file": "crates/valori-node/src/server.rs",
+      "modes": [
+        "cluster",
+        "standalone"
+      ],
+      "security": [
+        "BearerAuth"
+      ],
+      "required_scope": "read_only",
+      "path_parameters": [],
+      "query_parameters": [],
+      "header_parameters": [],
+      "untyped_parameters": [],
+      "request_body_present": false,
+      "request_media_type": null,
+      "request_schema": null,
+      "request_body_required": null,
+      "has_untyped_request": false,
+      "success_response_schema": {
+        "200": "NodeStatsResponse"
+      },
+      "error_response_schemas": {
+        "401": "ApiError",
+        "403": "ApiError"
+      },
+      "success_statuses": [
+        "200"
+      ],
+      "error_statuses": [
+        "401",
+        "403"
+      ],
+      "has_untyped_success": false,
+      "untyped_success_statuses": [],
+      "errors_without_body": [],
+      "errors_not_api_error": [],
+      "source_crosscheck": {
+        "has_body_extractor": false,
+        "has_query_extractor": false,
+        "has_path_extractor": false,
+        "has_header_extractor": false
+      },
+      "findings": [],
+      "notes": [],
+      "completeness_status": "COMPLETE"
+    },
+    {
       "operationId": "get_storage_manifest",
       "method": "GET",
       "path": "/v1/storage/manifest",
@@ -3829,6 +3989,62 @@
       "source_crosscheck": {
         "has_body_extractor": true,
         "has_query_extractor": false,
+        "has_path_extractor": false,
+        "has_header_extractor": false
+      },
+      "findings": [],
+      "notes": [],
+      "completeness_status": "COMPLETE"
+    },
+    {
+      "operationId": "download_wal_segment",
+      "method": "GET",
+      "path": "/v1/storage/wal/download",
+      "classification": "PUBLIC_SDK",
+      "handler": "download_wal_segment",
+      "source_file": "crates/valori-node/src/server.rs",
+      "modes": [
+        "cluster",
+        "standalone"
+      ],
+      "security": [
+        "BearerAuth"
+      ],
+      "required_scope": "admin",
+      "path_parameters": [],
+      "query_parameters": [
+        "key"
+      ],
+      "header_parameters": [],
+      "untyped_parameters": [],
+      "request_body_present": false,
+      "request_media_type": null,
+      "request_schema": null,
+      "request_body_required": null,
+      "has_untyped_request": false,
+      "success_response_schema": {
+        "200": "SnapshotBytes"
+      },
+      "error_response_schemas": {
+        "400": "ApiError",
+        "401": "ApiError",
+        "403": "ApiError"
+      },
+      "success_statuses": [
+        "200"
+      ],
+      "error_statuses": [
+        "400",
+        "401",
+        "403"
+      ],
+      "has_untyped_success": false,
+      "untyped_success_statuses": [],
+      "errors_without_body": [],
+      "errors_not_api_error": [],
+      "source_crosscheck": {
+        "has_body_extractor": false,
+        "has_query_extractor": true,
         "has_path_extractor": false,
         "has_header_extractor": false
       },

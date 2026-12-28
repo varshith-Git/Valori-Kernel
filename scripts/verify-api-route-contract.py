@@ -262,14 +262,16 @@ def main() -> int:
     # on any error-severity problem. The rule itself is enforced here at full
     # strength, where nothing else consumes the result.
     #
-    # `GET /health` is the sole documented exemption: unauthenticated
-    # (`security: []`, so no 401/403 is reachable) and it accepts no body, path
-    # param, or query param, so no 400 is reachable either. See redocly.yaml
-    # and .redocly.lint-ignore.yaml.
+    # `GET /health` and `GET /ready` (Phase 3 WP3.1 — same justification) are
+    # the documented exemptions: both are unauthenticated (`security: []`, so
+    # no 401/403 is reachable) and accept no body, path param, or query param,
+    # so no 400 is reachable either. See redocly.yaml and
+    # .redocly.lint-ignore.yaml.
+    _exempt_4xx = {("get", "/health"), ("get", "/ready")}
     missing_4xx = [
         f"{m.upper()} {p}"
         for (m, p), op in sorted(canonical.items())
-        if (m, p) != ("get", "/health")
+        if (m, p) not in _exempt_4xx
         and not any(str(c).startswith("4") for c in (op.get("responses") or {}))
     ]
     report(

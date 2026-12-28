@@ -27,6 +27,16 @@ pub struct NodeConfig {
     pub max_edges: usize,
     pub bind_addr: SocketAddr,
 
+    // ── Phase 2 WP2.1: private metrics listener ─────────────────────────────
+    /// `VALORI_METRICS_ENABLED` — when true, `/metrics` is removed from the
+    /// public API router and served only on `metrics_bind`. Default `false`:
+    /// zero behavior change for any existing deployment that hasn't opted
+    /// in. See docs/OBSERVABILITY.md's "Private metrics listener" section.
+    pub metrics_enabled: bool,
+    /// `VALORI_METRICS_BIND` — address for the private metrics listener,
+    /// only spawned when `metrics_enabled` is true. Default loopback-only.
+    pub metrics_bind: SocketAddr,
+
     // Persistence
     pub snapshot_path: Option<PathBuf>,
     pub wal_path: Option<PathBuf>,
@@ -208,6 +218,8 @@ impl std::fmt::Debug for NodeConfig {
             .field("max_nodes", &self.max_nodes)
             .field("max_edges", &self.max_edges)
             .field("bind_addr", &self.bind_addr)
+            .field("metrics_enabled", &self.metrics_enabled)
+            .field("metrics_bind", &self.metrics_bind)
             .field("snapshot_path", &self.snapshot_path)
             .field("wal_path", &self.wal_path)
             .field("event_log_path", &self.event_log_path)
@@ -275,6 +287,14 @@ impl Default for NodeConfig {
             .unwrap_or_else(|_| "0.0.0.0:3000".to_string())
             .parse()
             .expect("Invalid Bind Address");
+
+        let metrics_enabled = std::env::var("VALORI_METRICS_ENABLED")
+            .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false);
+        let metrics_bind = std::env::var("VALORI_METRICS_BIND")
+            .unwrap_or_else(|_| "127.0.0.1:9091".to_string())
+            .parse()
+            .expect("Invalid VALORI_METRICS_BIND address");
 
         let quantization_kind = match std::env::var("VALORI_QUANT").as_deref() {
             Ok("scalar") => QuantizationKind::Scalar,
@@ -412,6 +432,8 @@ impl Default for NodeConfig {
             max_nodes,
             max_edges,
             bind_addr,
+            metrics_enabled,
+            metrics_bind,
             quantization_kind,
             snapshot_path,
             wal_path,

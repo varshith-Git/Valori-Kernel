@@ -17,6 +17,7 @@ Built in direct response to the 2026-06-12 review (Mayur, Rahul). Three asks, th
 | [`run_benchmark.py`](run_benchmark.py) | Three-arm RAG quality (float32 vs Q16.16 vs Q16.16+graph) | `python3 benchmarks/run_benchmark.py` |
 | [`multi_arch_hash.py`](multi_arch_hash.py) | Identical BLAKE3 state hash across CPU architectures | `python3 benchmarks/multi_arch_hash.py --url http://localhost:3000` |
 | [`q16_precision.py`](q16_precision.py) | Recall@10 of Q16.16 vs float32 ground truth at 384/768/1536/3072 dims | `python3 benchmarks/q16_precision.py --dim 384 [--st] [--openai]` |
+| [`http_ab_bench.sh`](http_ab_bench.sh) | Concurrent HTTP throughput/latency for one compiled `valori-node` binary (search/insert, concurrency 1/8/32, plus concurrent `/metrics` scraping) — uses `ab` (Apache Bench), no Python FFI extension needed | `./benchmarks/http_ab_bench.sh target/release/valori-node 3301 mybuild /tmp/bench_out` — see the script's own header for a before/after-branch comparison recipe |
 
 ### live_local_db_comparison.py — public retrieval quality
 

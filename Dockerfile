@@ -93,9 +93,21 @@ ENV VALORI_BIND=0.0.0.0:3000
 ENV VALORI_DATA_DIR=/data
 ENV VALORI_EVENT_LOG_PATH=/data/events.log
 ENV VALORI_SNAPSHOT_PATH=/data/state.snap
+# Phase 2 WP2.1: the private metrics listener defaults to loopback-only
+# (127.0.0.1) for native/bare-metal installs, which is unreachable from
+# outside this container's own network namespace even if published. A
+# container deployment that opts in (VALORI_METRICS_ENABLED=1) needs this
+# bound to the container's own interface instead, so a monitoring sidecar
+# on the same private Docker network can reach it — the feature itself
+# stays opt-in (VALORI_METRICS_ENABLED is NOT set here), only its bind
+# default changes for this image. Do not publish/map port 9091 to the host
+# unless you intend it to be reachable from outside this container's
+# network — see docs/OBSERVABILITY.md's "Private metrics listener" section.
+ENV VALORI_METRICS_BIND=0.0.0.0:9091
 
 EXPOSE 3000
 EXPOSE 3100
+EXPOSE 9091
 
 # Distroless has no curl; the binary probes its own TCP port and exits 0/1.
 # start_period=20s gives Raft time to elect a leader before retries count.

@@ -9,19 +9,19 @@ signatures named in `docs/api/phase-api-3-route-manifest.json`.
 
 | Metric | Value |
 |---|---|
-| public operations | 77 |
-| complete | 77 |
+| public operations | 81 |
+| complete | 81 |
 | incomplete | 0 |
 | operations with request body | 39 |
 | complete requests | 39 |
 | incomplete requests | 0 |
-| complete responses | 77 |
+| complete responses | 81 |
 | incomplete responses | 0 |
 | untyped parameters | 0 |
 | parameter mismatches | 0 |
 | error contract defects | 0 |
 | errors without body | 0 |
-| errors not api error | 2 |
+| errors not api error | 3 |
 | security mismatches | 0 |
 | unresolved handlers | 0 |
 | untyped schema properties | 0 |
@@ -35,6 +35,7 @@ None. Every public operation carries a complete HTTP contract.
 | operationId | Method | Path | Security | Req | Success | Errors | Status |
 |---|---|---|---|---|---|---|---|
 | `get_health` | GET | `/health` | NONE | — | 200:HealthResponse | 503 | COMPLETE |
+| `get_ready` | GET | `/ready` | NONE | — | 200:ReadyResponse | 503 | COMPLETE |
 | `get_assertion_verification` | GET | `/v1/assertions/verification/{id}` | BearerAuth | — | 200:oneOf[null, VerificationReceipt] | 401, 403 | COMPLETE |
 | `verify_assertion` | POST | `/v1/assertions/verify` | BearerAuth | VerifyClaimRequest | 200:VerificationReceipt | 400, 401, 403, 500 | COMPLETE |
 | `get_cluster_health` | GET | `/v1/cluster/health` | BearerAuth | — | 200:ClusterHealthResponse | 401, 403, 503 | COMPLETE |
@@ -76,6 +77,7 @@ None. Every public operation carries a complete HTTP contract.
 | `delete_collection` | DELETE | `/v1/namespaces/{name}` | BearerAuth | — | 204:empty | 401, 403, 404 | COMPLETE |
 | `get_collection_index` | GET | `/v1/namespaces/{name}/index` | BearerAuth | — | 200:IndexStatusResponse | 401, 403, 404 | COMPLETE |
 | `set_collection_index` | POST | `/v1/namespaces/{name}/index` | BearerAuth | IndexBuildRequest | 200:IndexStatusResponse, 202:IndexStatusResponse | 400, 401, 403, 404, 409, 501 | COMPLETE |
+| `get_collection_stats` | GET | `/v1/namespaces/{name}/stats` | BearerAuth | — | 200:CollectionStatsResponse | 401, 403, 404 | COMPLETE |
 | `list_operations` | GET | `/v1/operations` | BearerAuth | — | 200:OperationsListResponse | 401, 403, 501 | COMPLETE |
 | `get_operation` | GET | `/v1/operations/{id}` | BearerAuth | — | 200:OperationDetailResponse | 401, 403, 404, 501 | COMPLETE |
 | `get_operation_execution` | GET | `/v1/operations/{id}/execution` | BearerAuth | — | 200:ExecutionRecord | 401, 403, 404 | COMPLETE |
@@ -95,6 +97,7 @@ None. Every public operation carries a complete HTTP contract.
 | `save_snapshot` | POST | `/v1/snapshot/save` | BearerAuth | SnapshotSaveRequest | 200:SnapshotSaveResponse | 400, 401, 403, 500 | COMPLETE |
 | `upload_snapshot` | POST | `/v1/snapshot/upload` | BearerAuth | SnapshotBytes | 200:empty | 400, 401, 403 | COMPLETE |
 | `soft_delete_record` | POST | `/v1/soft-delete` | BearerAuth | DeleteRecordRequest | 200:DeleteRecordResponse | 400, 401, 403, 404, 500 | COMPLETE |
+| `get_node_stats` | GET | `/v1/stats` | BearerAuth | — | 200:NodeStatsResponse | 401, 403 | COMPLETE |
 | `get_storage_manifest` | GET | `/v1/storage/manifest` | BearerAuth | — | 200:ManifestResponse | 400, 401, 403 | COMPLETE |
 | `delete_project_data` | DELETE | `/v1/storage/project-data` | BearerAuth | DeleteProjectDataRequest | 200:DeleteProjectDataResponse | 400, 401, 403, 412, 500 | COMPLETE |
 | `list_object_store_snapshots` | GET | `/v1/storage/snapshots` | BearerAuth | — | 200:ListRemoteSnapshotsResponse | 400, 401, 403 | COMPLETE |
@@ -102,6 +105,7 @@ None. Every public operation carries a complete HTTP contract.
 | `upload_snapshot_to_object_store` | POST | `/v1/storage/snapshots/upload` | BearerAuth | — | 200:StorageSnapshotUploadResponse | 400, 401, 403, 502 | COMPLETE |
 | `list_archived_wal_segments` | GET | `/v1/storage/wal` | BearerAuth | — | 200:ListRemoteWalResponse | 400, 401, 403 | COMPLETE |
 | `archive_wal_segment` | POST | `/v1/storage/wal/archive` | BearerAuth | ArchiveWalRequest | 200:ArchiveWalResponse | 400, 401, 403, 502 | COMPLETE |
+| `download_wal_segment` | GET | `/v1/storage/wal/download` | BearerAuth | — | 200:SnapshotBytes | 400, 401, 403 | COMPLETE |
 | `get_timeline` | GET | `/v1/timeline` | BearerAuth | — | 200:TimelineResponse | 400, 401, 403 | COMPLETE |
 | `tree_build` | POST | `/v1/tree/build` | BearerAuth | TreeBuildRequest | 200:TreeBuildResponse | 400, 401, 403 | COMPLETE |
 | `tree_chain_verify` | POST | `/v1/tree/chain-verify` | BearerAuth | TreeChainVerifyRequest | 200:TreeChainVerifyResponse | 400, 401, 403 | COMPLETE |

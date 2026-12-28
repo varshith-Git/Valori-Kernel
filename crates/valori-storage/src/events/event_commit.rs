@@ -205,6 +205,18 @@ impl EventCommitter {
         event: KernelEvent,
         namespace_id: u16,
     ) -> Result<CommitResult> {
+        // Measures the whole commit (shadow apply -> live apply -> buffer,
+        // and the inline fsync below when the buffer is full) — this is the
+        // single-event latency an operator actually experiences. Not
+        // recorded on a rejected event (shadow-apply failure): nothing was
+        // committed, so there is nothing to time. `commit_batch_ns` is
+        // intentionally NOT folded into this same histogram — a batch
+        // always fsyncs immediately regardless of `flush_every` and has a
+        // different latency shape, so mixing the two would make this
+        // histogram's buckets mean two different things depending on which
+        // caller hit them.
+        let start = std::time::Instant::now();
+
         // Step 1: Shadow apply — validate WITHOUT mutating live state.
         // If the event is invalid (dup ID, wrong dim, etc.) we bail here,
         // before touching the audit log.
@@ -253,6 +265,12 @@ impl EventCommitter {
         self.journal.commit_buffer_at(now);
         tracing::debug!("Event committed: {:?}", event.event_type());
         self.maybe_rotate();
+
+        metrics::counter!("valori_events_committed_total", 1u64);
+        metrics::histogram!(
+            "valori_event_commit_duration_seconds",
+            start.elapsed().as_secs_f64()
+        );
         Ok(CommitResult::Committed)
     }
 
@@ -389,6 +407,11 @@ impl EventCommitter {
         self.journal.commit_buffer_at(now);
         tracing::debug!("Batch committed: {} events", events.len());
         self.maybe_rotate();
+
+        // Counted toward the same logical total as single-event commits;
+        // deliberately NOT reflected in `valori_event_commit_duration_seconds`
+        // — see the doc comment on that histogram in `commit_event_ns`.
+        metrics::counter!("valori_events_committed_total", events.len() as u64);
         Ok(CommitResult::Committed)
     }
 

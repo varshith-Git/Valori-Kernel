@@ -218,15 +218,18 @@ live("against a real node", () => {
     }
   });
 
-  // SERVER BUG: metadata_filter never matches insert-time metadata.
-  // See docs/api/known-server-issues.md #1 — the filter consults only the
-  // metadata sidecar, keyed `rec:{id}`, so a predicate that exactly matches a
-  // record's committed metadata returns zero hits. Confirmed with raw curl,
-  // with no SDK in the path. Pinned rather than skipped, so that fixing the
-  // server turns this red and forces the real assertion to be written.
-  it("accepts metadata_filter but matches nothing (server bug)", async () => {
+  // Tightened per docs/api/known-server-issues.md #1 ("Fixed" — WP7):
+  // metadata_filter now resolves a hit's metadata as its own committed
+  // metadata (written by POST /v1/records) overlaid by its rec:{id} sidecar
+  // entry, instead of consulting only the sidecar. Re-verified live (no SDK
+  // in the path) before tightening this test.
+  it("matches insert-time metadata via metadata_filter", async () => {
     const collection = await scratch();
-    await collection.records.insert(vec(0.51), { metadata: { author: "alice" } });
+    const matching = await collection.records.insert(vec(0.51), { metadata: { author: "alice" } });
+    // A second record with no metadata at all must never match a non-empty
+    // predicate — the deliberate "missing means excluded" decision the fix
+    // made, not an accident of a blanket-match regression.
+    await collection.records.insert(vec(0.52));
 
     const unfiltered = await collection.search(vec(0.51), 5);
     expect(unfiltered.results?.length ?? 0).toBeGreaterThanOrEqual(1);
@@ -234,12 +237,12 @@ live("against a real node", () => {
     const filtered = await collection.search(vec(0.51), 5, {
       metadataFilter: { author: "alice" },
     });
-    expect(
-      filtered.results,
-      "metadata_filter started matching insert-time metadata — the server bug in " +
-        "docs/api/known-server-issues.md #1 appears to be fixed. Tighten this test and " +
-        "update that document.",
-    ).toEqual([]);
+    expect(filtered.results?.map((hit) => hit.id)).toEqual([matching.id]);
+
+    const nonMatching = await collection.search(vec(0.51), 5, {
+      metadataFilter: { author: "bob" },
+    });
+    expect(nonMatching.results).toEqual([]);
   });
 
   it("exposes the proof surface", async () => {

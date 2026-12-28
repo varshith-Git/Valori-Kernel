@@ -6,8 +6,11 @@
 # (`security: []`, so no 401/403 is reachable) and takes no body, path param, or
 # query param, so no 400 is reachable either. It returns 200 or 503.
 #
-# A fake 400 was deliberately NOT invented to silence the linter. This pin, and
-# only this pin, records the exemption.
+# Phase 3 WP3.1 adds `GET /ready` under the exact same justification: also
+# `security: []`, also no body/path/query param, also only ever 200 or 503.
+#
+# A fake 400 was deliberately NOT invented to silence the linter. These two
+# pins, and only these two, record the exemption.
 #
 # Do not widen this file to suppress unrelated warnings.
 # This file instructs Redocly's linter to ignore the rules contained for specific parts of your API.
@@ -15,3 +18,4 @@
 api/openapi/valori-v1.yaml:
   operation-4xx-response:
     - '#/paths/~1health/get/responses'
+    - '#/paths/~1ready/get/responses'
