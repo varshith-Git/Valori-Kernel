@@ -43,6 +43,8 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Render docker-compose.yml (database-only)
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci-validation-only-not-a-real-secret
         run: docker compose config --quiet
 
       - name: Render docker-compose.yml (monitoring profile)
