@@ -1,6 +1,10 @@
 # Monitoring (Phase 4)
 
-Operator-facing guide to the optional Prometheus + Grafana OSS stack in `docker-compose.yml`. This is the
+Operator-facing guide to the optional Prometheus + Grafana OSS stack in `docker-compose.monitoring.yml`
+(a separate file from `docker-compose.yml` — see that file's own top comment for why: Compose interpolates
+every `-f` file's environment regardless of `--profile` filtering, so keeping Grafana's required
+`GRAFANA_ADMIN_PASSWORD` out of `docker-compose.yml` itself is what makes the database-only workflow
+genuinely require zero monitoring-related setup). This is the
 "how to run it and what it shows" doc; `docs/OBSERVABILITY.md`'s "Metric catalog" is the prose narrative
 for what each metric means and why it exists, and `docs/METRICS_INVENTORY.md` is the flat, verified
 reference table (exact name/type/unit/labels/condition) every dashboard panel in this phase queries from —
@@ -16,21 +20,23 @@ cp -n .env.example .env            # -n: won't overwrite an .env you already hav
 # edit .env: set GRAFANA_ADMIN_PASSWORD to a real generated value
 # (openssl rand -base64 24) — never commit .env, it's gitignored.
 
-docker compose --profile monitoring up -d valori prometheus grafana
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d valori prometheus grafana
 open http://localhost:3002   # Grafana — admin / $GRAFANA_ADMIN_PASSWORD
 ```
 
 If you already have an `.env` (e.g. from a previous setup), `cp -n` leaves it untouched — just make sure
 `GRAFANA_ADMIN_PASSWORD` is set in it before enabling the monitoring profile.
 
-The monitoring profile is off by default — `docker compose up -d` (no `--profile monitoring`) starts only
-the database, unaffected either way. `valori-ui` is a separate, unrelated default service in this compose
-file (the Cloud control-plane image); it is not part of the monitoring profile and is not required to be
-running for any of this — name the three services explicitly as above if you don't also want it pulled.
+The monitoring profile is off by default — a plain `docker compose up -d` (just `docker-compose.yml`, no
+`-f docker-compose.monitoring.yml` and no `--profile monitoring`) starts only the database and never even
+reads `GRAFANA_ADMIN_PASSWORD`, so it's unaffected whether or not it's set. `valori-ui` is a separate,
+unrelated default service in `docker-compose.yml` (the Cloud control-plane image); it is not part of the
+monitoring profile and is not required to be running for any of this — name the three services explicitly
+as above if you don't also want it pulled.
 
 Prometheus is reachable at `127.0.0.1:9090` (loopback-only — comment out its `ports:` entry in
-`docker-compose.yml` for zero host exposure; Grafana reaches it over the internal Docker network either
-way). Grafana is at `127.0.0.1:3002`.
+`docker-compose.monitoring.yml` for zero host exposure; Grafana reaches it over the internal Docker network
+either way). Grafana is at `127.0.0.1:3002`.
 
 ## Dashboard inventory
 
@@ -108,7 +114,7 @@ rules file directly with `promtool check rules monitoring/prometheus/alerts.yml`
 
 ## Retention configuration
 
-Prometheus retention is bounded by two flags set in `docker-compose.yml`'s `prometheus` service command,
+Prometheus retention is bounded by two flags set in `docker-compose.monitoring.yml`'s `prometheus` service command,
 both overridable via `.env` (see `.env.example`):
 
 ```bash
@@ -157,7 +163,7 @@ Valori:
 
 | Symptom | Likely cause / fix |
 |---|---|
-| `docker compose --profile monitoring up` fails immediately with a message about `GRAFANA_ADMIN_PASSWORD` | You haven't created `.env` from `.env.example`, or it's unset there. This is intentional — see the Quickstart. |
+| `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up` fails immediately with a message about `GRAFANA_ADMIN_PASSWORD` | You haven't created `.env` from `.env.example`, or it's unset there. This is intentional — see the Quickstart. |
 | Grafana shows "Datasource not found" or panels say "Bad Gateway" | Prometheus isn't healthy yet, or isn't reachable on the internal Docker network — check `docker compose ps prometheus` and its logs. |
 | Every panel shows "No data" even after inserting records | Check Prometheus actually scraped: `curl -s http://localhost:9090/api/v1/targets \| jq '.data.activeTargets'` — target `health` should be `"up"`. If not, check `valori`'s container is healthy and reachable at `valori:3000` from inside the `prometheus` container. |
 | A dashboard edit in the Grafana UI disappears after a restart | Expected — dashboards are provisioned read-only from `monitoring/grafana/dashboards/*.json` (see "Dashboard inventory" above). Edit the JSON file, then restart the `grafana` service. |

@@ -87,7 +87,15 @@ export VALORI_CONTAINER_NAME PROMETHEUS_CONTAINER_NAME GRAFANA_CONTAINER_NAME
 export VALORI_PORT PROMETHEUS_PORT GRAFANA_PORT
 export GRAFANA_ADMIN_USER GRAFANA_ADMIN_PASSWORD
 
-COMPOSE=(docker compose -p "$PROJECT")
+# Two separate -f sets, not one: prometheus/grafana live in
+# docker-compose.monitoring.yml specifically so that a plain
+# `docker compose -f docker-compose.yml ...` never has to interpolate
+# GRAFANA_ADMIN_PASSWORD at all. Including docker-compose.monitoring.yml via
+# -f makes Compose interpolate it too, regardless of --profile, so section 1
+# below deliberately uses COMPOSE_BASE (docker-compose.yml only) to prove the
+# database-only path is genuinely independent of it, not merely untested.
+COMPOSE_BASE=(docker compose -p "$PROJECT" -f docker-compose.yml)
+COMPOSE=(docker compose -p "$PROJECT" -f docker-compose.yml -f docker-compose.monitoring.yml)
 
 cleanup() {
   if [[ $KEEP -eq 1 ]]; then
@@ -152,10 +160,15 @@ section "1. Database-only startup (monitoring profile untouched)"
 # `up` only reconciles the services you name; it doesn't stop siblings), which
 # would make this check meaningless rather than a real regression signal.
 
-if "${COMPOSE[@]}" up -d valori >/tmp/valori-smoke-dbonly.log 2>&1; then
-  _pass "docker compose -p ${PROJECT} up -d valori (no --profile monitoring)"
+# GRAFANA_ADMIN_PASSWORD is exported above (needed by section 2 onward),
+# which would hide a real regression here — so this specific call explicitly
+# unsets it, proving docker-compose.yml alone (COMPOSE_BASE, no -f to
+# docker-compose.monitoring.yml) genuinely never requires it, not just that
+# it happens to be set in this script's own environment.
+if env -u GRAFANA_ADMIN_PASSWORD "${COMPOSE_BASE[@]}" up -d valori >/tmp/valori-smoke-dbonly.log 2>&1; then
+  _pass "docker compose -f docker-compose.yml up -d valori succeeds with GRAFANA_ADMIN_PASSWORD unset"
 else
-  _fail "database-only compose up failed — see /tmp/valori-smoke-dbonly.log"
+  _fail "database-only compose up failed with GRAFANA_ADMIN_PASSWORD unset — see /tmp/valori-smoke-dbonly.log"
 fi
 
 if wait_http "${VALORI_URL}/health" 60; then
@@ -164,7 +177,7 @@ else
   _fail "valori did not become reachable in database-only mode"
 fi
 
-RUNNING_DB_ONLY=$("${COMPOSE[@]}" ps --services --filter "status=running" 2>/dev/null | sort | tr '\n' ' ')
+RUNNING_DB_ONLY=$("${COMPOSE_BASE[@]}" ps --services --filter "status=running" 2>/dev/null | sort | tr '\n' ' ')
 if [[ "$RUNNING_DB_ONLY" == "valori "* && "$RUNNING_DB_ONLY" != *"prometheus"* && "$RUNNING_DB_ONLY" != *"grafana"* ]]; then
   _pass "monitoring-disabled startup never created prometheus/grafana (running: ${RUNNING_DB_ONLY})"
 else

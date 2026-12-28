@@ -395,7 +395,7 @@ Edit `docker-compose.yml` to change `VALORI_DIM` (default: 1536), add auth, or m
 
 ```bash
 cp -n .env.example .env             # -n: won't overwrite an .env you already have; set GRAFANA_ADMIN_PASSWORD
-docker compose --profile monitoring up -d valori prometheus grafana
+docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d valori prometheus grafana
 open http://localhost:3002         # Grafana — admin / $GRAFANA_ADMIN_PASSWORD, "Valori" dashboard folder
 ```
 

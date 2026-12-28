@@ -32,6 +32,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `docs/MONITORING.md`.
 - **Fixed**: `docs/OBSERVABILITY.md`'s stale "Phase 4 prerequisites" item 10 now reflects that the
   dashboards/Compose profile/Grafana/alert rules shipped in Phase 4.
+- **Fixed**: Prometheus and Grafana moved from `docker-compose.yml` into a new, separate
+  `docker-compose.monitoring.yml`. Compose interpolates every `-f` file's environment regardless of
+  `--profile` filtering, so `GRAFANA_ADMIN_PASSWORD` being required on a service defined inside
+  `docker-compose.yml` itself meant an ordinary `docker compose up -d` (no monitoring intent at all) could
+  fail if it happened to also touch that file via another tool or script — splitting the files is what
+  actually makes the requirement conditional on opting in, not just gated by profile in name. The
+  monitoring quickstart in `README.md`/`docs/MONITORING.md` now passes both files explicitly:
+  `docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring up -d`.
 - See `docs/phases/phase-4.5-dashboard-design.md` for full scope, findings, and validation evidence.
 
 ### Monitoring — Prometheus + Grafana OSS profile (Phase 4, WP4.1–WP4.18)

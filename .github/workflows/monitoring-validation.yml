@@ -21,6 +21,7 @@ on:
     paths:
       - "monitoring/**"
       - "docker-compose.yml"
+      - "docker-compose.monitoring.yml"
       - "scripts/monitoring-smoke-test.sh"
       - "Dockerfile"
       - "crates/valori-node/**"
@@ -30,6 +31,7 @@ on:
     paths:
       - "monitoring/**"
       - "docker-compose.yml"
+      - "docker-compose.monitoring.yml"
       - "scripts/monitoring-smoke-test.sh"
       - "Dockerfile"
       - "crates/valori-node/**"
@@ -42,15 +44,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # No GRAFANA_ADMIN_PASSWORD here on purpose: docker-compose.yml alone
+      # never references it (Prometheus/Grafana live in the separate
+      # docker-compose.monitoring.yml) — this proves the database-only path
+      # genuinely needs zero monitoring-related setup, not just that CI
+      # happens to set one.
       - name: Render docker-compose.yml (database-only)
-        env:
-          GRAFANA_ADMIN_PASSWORD: ci-validation-only-not-a-real-secret
-        run: docker compose config --quiet
+        run: docker compose -f docker-compose.yml config --quiet
 
       - name: Render docker-compose.yml (monitoring profile)
         env:
           GRAFANA_ADMIN_PASSWORD: ci-validation-only-not-a-real-secret
-        run: docker compose --profile monitoring config --quiet
+        run: docker compose -f docker-compose.yml -f docker-compose.monitoring.yml --profile monitoring config --quiet
 
       - name: Validate dashboard JSON files
         run: python3 scripts/validate-dashboard-json.py

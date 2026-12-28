@@ -124,15 +124,6 @@ jobs:
           echo "Smoke test passed."
 
       - name: Smoke-test single-node docker-compose.yml
-        env:
-          # Phase 4 made this a hard-required var on docker-compose.yml's
-          # grafana service (see monitoring-validation.yml). Every `docker
-          # compose` subcommand against this file interpolates the whole
-          # file regardless of which service is targeted, so this
-          # unrelated single-node smoke test needs it too, even though it
-          # never starts Grafana. CI-only dummy value, same as
-          # monitoring-validation.yml's.
-          GRAFANA_ADMIN_PASSWORD: ci-validation-only-not-a-real-secret
         run: |
           # Use a Compose override to swap the ghcr.io image for the locally
           # built CI image. The override is written inline — no extra file to maintain.
