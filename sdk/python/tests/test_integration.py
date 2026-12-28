@@ -233,31 +233,30 @@ def test_batch_metadata_round_trips_through_a_real_node(collection):
         assert decode_stored_metadata(stored) == expected
 
 
-def test_metadata_filter_is_accepted_but_matches_nothing(collection):
-    """SERVER BUG: metadata_filter never matches insert-time metadata.
+def test_metadata_filter_matches_insert_time_metadata(collection):
+    """Tightened per docs/api/known-server-issues.md #1 ("Fixed" — WP7).
 
-    See docs/api/known-server-issues.md #1. The filter consults only the
-    metadata sidecar, keyed `rec:{id}`, so a predicate that exactly matches a
-    record's committed metadata still returns zero hits. Confirmed with raw
-    curl, with no SDK in the path.
-
-    This test asserts the behaviour that is actually true today rather than
-    skipping: the request is well-formed and accepted (which is the SDK's
-    responsibility and does hold), and the empty result is pinned so that
-    fixing the server turns this test red and forces it to be tightened into
-    the real assertion.
+    metadata_filter now resolves a hit's metadata as its own committed
+    metadata (written by POST /v1/records) overlaid by its rec:{id} sidecar
+    entry, instead of consulting only the sidecar. Re-verified live (no SDK
+    in the path) before tightening this test — see that document's
+    "Reproduction" section for the raw-curl equivalent of what's asserted
+    here.
     """
-    collection.records.insert(vec(0.51), metadata={"author": "alice"})
+    matching_id = collection.records.insert(vec(0.51), metadata={"author": "alice"}).id
+    # A second record with no metadata at all must never match a non-empty
+    # predicate — this is the deliberate "missing means excluded" decision
+    # the fix made, not an accident of a blanket-match regression.
+    collection.records.insert(vec(0.52))
 
     unfiltered = collection.search(vec(0.51), k=5)
     assert len(unfiltered.results) >= 1, "sanity: the record is searchable without a filter"
 
     filtered = collection.search(vec(0.51), k=5, metadata_filter={"author": "alice"})
-    assert filtered.results == [], (
-        "metadata_filter started matching insert-time metadata — the server bug in "
-        "docs/api/known-server-issues.md #1 appears to be fixed. Tighten this test to "
-        "assert the record IS returned, and update that document."
-    )
+    assert [r.id for r in filtered.results] == [matching_id]
+
+    non_matching = collection.search(vec(0.51), k=5, metadata_filter={"author": "bob"})
+    assert non_matching.results == []
 
 
 def test_proof_surface(client):
