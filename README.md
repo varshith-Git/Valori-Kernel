@@ -1,20 +1,22 @@
 <div align="center">
 
-<img src="assets/valori-logo.png" alt="" width="88" />
-
-# Valori
+# [![Valori](assets/readme/valori.png)](https://valori.systems)
 
 **An open-source vector and graph database for reproducible retrieval.**
 
 [![CI](https://github.com/varshith-Git/Valori-Kernel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/varshith-Git/Valori-Kernel/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![Rust kernel](https://img.shields.io/badge/Rust-193D5E?logo=rust&logoColor=white)](crates/valori-kernel/README.md)
+[![Python SDK](https://img.shields.io/badge/Python-285681?logo=python&logoColor=white)](sdk/python/README.md)
+[![TypeScript SDK](https://img.shields.io/badge/TypeScript-2867A8?logo=typescript&logoColor=white)](sdk/typescript/README.md)
+[![Docker](https://img.shields.io/badge/Docker-125A8C?logo=docker&logoColor=white)](docker-compose.yml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-236960)](#license)
 [![arXiv](https://img.shields.io/badge/arXiv-2512.22280-b31b1b)](https://arxiv.org/abs/2512.22280)
 
-[Quickstart](#quickstart) · [Clients](#clients) · [Documentation](docs/README.md) · [Benchmarks](#benchmarks) · [Valori Cloud](https://valori.systems/docs/quickstart)
+[Quickstart](#quickstart) · [Clients](#clients) · [Documentation](docs/README.md) · [Benchmarks](#benchmarks) · [Community](#community) · [Valori Cloud](https://valori.systems/docs/quickstart)
 
 </div>
 
-Valori is written in Rust. It stores vectors and relationships together so you can find a passage by similarity, follow a link to its source, and replay a query against an earlier database state.
+Valori stores vectors and their relationships in a single Rust database. Find a passage by similarity, follow a link to its source, or replay the query against an earlier database state.
 
 ## Quickstart
 
@@ -80,6 +82,8 @@ This BLAKE3 hash covers the whole project. To verify a saved event log offline, 
 ## GraphRAG
 
 Suppose the password reset guide refers to the identity verification policy. With `k=1`, vector search finds only the guide. Link the two articles and a support agent can use `POST /v1/graphrag` to retrieve the guide and its policy in one request.
+
+![Vector search finds the password reset guide. One RefersTo edge leads to the account verification policy.](assets/readme/graphrag.svg)
 
 <details>
 <summary><strong>Try it in Python with the two articles above</strong></summary>
@@ -157,9 +161,31 @@ Both runs used the same 384-dimensional embeddings. The graph search followed on
 | Monitor a deployment | [Prometheus metrics, Grafana dashboards and alerts](docs/MONITORING.md) |
 | Recover data | [Backups and restore procedures](docs/DR.md) |
 
-## Contributing
+## Community
 
-Read the [contributor guide](CONTRIBUTING.md) to set up a development environment and run the tests. [Open an issue](https://github.com/varshith-Git/Valori-Kernel/issues) for bugs or feature requests. Report vulnerabilities through the [security policy](SECURITY.md).
+### Contributors
+
+<a href="https://github.com/varshith-Git/Valori-Kernel/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=varshith-Git/Valori-Kernel" height="40" alt="Valori contributors on GitHub" />
+</a>
+
+Thanks to everyone who contributes code, documentation and bug reports. Read the [contributor guide](CONTRIBUTING.md) to set up a development environment and run the tests. [Open an issue](https://github.com/varshith-Git/Valori-Kernel/issues) for bugs or feature requests. Report vulnerabilities through the [security policy](SECURITY.md).
+
+### Project activity
+
+<p align="center">
+  <a href="https://www.star-history.com/#varshith-Git/Valori-Kernel&amp;Date"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=varshith-Git/Valori-Kernel&amp;type=Date&amp;theme=dark" />
+    <img src="https://api.star-history.com/svg?repos=varshith-Git/Valori-Kernel&amp;type=Date" width="368" alt="GitHub star history for Valori-Kernel" />
+  </picture></a>
+  <a href="https://github.com/varshith-Git/Valori-Kernel/pulls?q=is%3Apr"><img src="assets/readme/pull-requests.svg" width="368" alt="Pull requests opened from June through December 29, 2026. Monthly counts were 4, 1, 2, 1, 0, 0 and 12." /></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/varshith-Git/Valori-Kernel/stargazers">Stargazers</a> ·
+  <a href="https://github.com/varshith-Git/Valori-Kernel/pulls?q=is%3Apr">All pull requests</a> ·
+  <a href="https://github.com/varshith-Git/Valori-Kernel/pulse">Recent activity</a>
+</p>
 
 ## Research
 

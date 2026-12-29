@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="222" viewBox="0 0 1080 222" role="img" aria-labelledby="title desc">
+  <title id="title">A vector match and one graph hop</title>
+  <desc id="desc">The query selects the password reset guide. A RefersTo edge from the guide leads to the account verification policy.</desc>
+  <defs>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse"><circle cx="9" cy="9" r=".95" fill="#d6e3ef"/></pattern>
+  </defs>
+  <rect x="1" y="1" width="1078" height="220" rx="18" fill="#f5f9fd" stroke="#d3e2ef" stroke-width="2"/>
+  <rect x="2" y="2" width="1076" height="218" rx="18" fill="url(#dots)"/>
+  <g font-family="Arial, sans-serif" text-anchor="middle" fill="#173c5d">
+    <g stroke-width="1.7">
+      <rect x="28" y="30" width="238" height="162" fill="#fff" stroke="#c9dbe9" rx="14"/>
+      <rect x="409" y="30" width="262" height="162" fill="#fff" stroke="#70a8e2" rx="14"/>
+      <rect x="814" y="30" width="238" height="162" fill="#f4fffc" stroke="#4db8ab" rx="14"/>
+    </g>
+    <g stroke-linecap="round" stroke-linejoin="round" stroke-width="3" fill="none">
+      <g stroke="#336aa0" transform="translate(147 78)">
+        <circle r="28" fill="#ebf4ff" stroke="none"/>
+        <path d="M-14 -13h-3v26h3M14 -13h3v26h-3M-8 -5V9M0 -10V9M8 3V9"/>
+      </g>
+      <g stroke="#2466ae" transform="translate(540 78)">
+        <circle r="28" fill="#ebf4ff" stroke="none"/>
+        <path d="M-12 15v-30H3l9 9v21ZM3 -15v9h9M-6 1H6M-6 8H3"/>
+      </g>
+      <g stroke="#007d71" transform="translate(933 78)">
+        <circle r="28" fill="#d9f6ef" stroke="none"/>
+        <path d="M0 -16q6 5 14 6v8q0 12 -14 19Q-14 10 -14 -2v-8q8 -1 14 -6ZM-6 0l4 4L6 -4"/>
+      </g>
+      <path d="M268 115H395M386 107l9 8-9 8" stroke="#337bbe"/>
+      <path d="M673 115H800M791 107l9 8-9 8" stroke="#00877b"/>
+    </g>
+    <g font-size="23" font-weight="700">
+      <text x="147" y="136">Query vector</text>
+      <text x="540" y="136">Password reset</text>
+      <text x="933" y="136">Verify ownership</text>
+    </g>
+    <g font-size="18" fill="#445f79">
+      <text x="147" y="165" font-family="monospace">[0.75, 0.25, 0]</text>
+      <text x="540" y="165">Guide · record 0</text>
+      <text x="933" y="165">Policy · record 1</text>
+    </g>
+    <g font-weight="bold" font-size="18">
+      <text x="337" y="97" fill="#265f9f">Top match</text>
+      <text x="742" y="97" fill="#007568">RefersTo</text>
+    </g>
+    <g font-family="monospace" font-size="17" fill="#49667c">
+      <text x="337" y="145">k = 1</text>
+      <text x="742" y="145">depth = 1</text>
+    </g>
+  </g>
+</svg>
