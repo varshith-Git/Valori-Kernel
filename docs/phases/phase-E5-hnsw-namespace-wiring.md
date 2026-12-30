@@ -19,7 +19,7 @@ Wire HNSW (and IVF/BQ) into the namespace-aware search path (`Engine::search_l2_
 - **Diagnostic tracing** — added `tracing::debug!` at the end of `search_layer` reporting visited count, found count, ef, and level. No-op in release at default log level.
 - **In-process latency benchmark** — added `#[test] #[ignore] fn hnsw_latency_benchmark()` that inserts up to 50k deterministic Gaussian vectors and measures p50/p95/p99 search latency entirely in-process (no HTTP overhead). Run with `cargo test -p valori-node --lib hnsw_latency_benchmark -- --nocapture --ignored`.
 
-### `PERFORMANCE.md`
+### `docs/performance.md`
 
 - Replaced placeholder HNSW table (dim=128, estimated) with verified dim=384 in-process measurements.
 - Documents both fixes and explains the root causes.
@@ -60,6 +60,6 @@ All existing standalone and kernel tests pass: `cargo test -p valori-kernel -p v
 
 ## Follow-ups
 
-- **HTTP benchmark** — `benchmarks/hnsw_ns_latency.py` was blocked by macOS TIME_WAIT port exhaustion during this phase (16k sockets in TIME_WAIT from a previous urllib-based benchmark run). Re-run after network state clears to get HTTP-path numbers for PERFORMANCE.md. Owner: next session.
+- **HTTP benchmark** — `benchmarks/hnsw_ns_latency.py` was blocked by macOS TIME_WAIT port exhaustion during this phase (16k sockets in TIME_WAIT from a previous urllib-based benchmark run). Re-run after network state clears to get HTTP-path numbers for docs/performance.md. Owner: next session.
 - **IVF/BQ namespace search** — same over_fetch fix benefits IVF and BQ. Verified by code inspection; not separately benchmarked.
 - **Recall measurement** — namespace post-filtering with small k (e.g., k=10 from a large multi-namespace index) may under-return if few of the top-ef candidates match the namespace. Consider adaptive over_fetch (e.g., min(k * estimated_ns_fraction_reciprocal, N)) for sparse namespaces. Owner: future performance phase.

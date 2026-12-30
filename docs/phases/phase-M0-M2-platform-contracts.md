@@ -1,7 +1,7 @@
 # Phase M0–M2 — Platform contracts: dependency enforcement, `valori-domain`, canonical `Project`
 
 **Branch:** `feat/node-object-store-durability-and-metrics`
-**Depends on:** [`ARCHITECTURE_AUDIT.md`](../../ARCHITECTURE_AUDIT.md) (Stage 1)
+**Depends on:** [Architecture audit](../reviews/ARCHITECTURE_AUDIT.md) (Stage 1)
 **Status:** M0, M1, M2, M2.5 complete, plus the **M2.1 repair** (findings F1–F7
 from [`docs/reviews/m2-project-review.md`](../reviews/m2-project-review.md)).
 **Stopped before M3 by explicit instruction** — no existing `Project`

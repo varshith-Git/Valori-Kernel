@@ -23,7 +23,7 @@ Honest scope notes, named rather than silently worked around:
   `worker_auth_token`, generated at provisioning time, is the only
   credential a shared-hosting tenant ever has; this test uses it as "the
   API key" accordingly. This is itself a real WP7 finding (recorded in
-  WP7_IMPLEMENTATION_REPORT.md): shared-hosting has no fine-grained
+  docs/phases/production-readiness/WP7_IMPLEMENTATION_REPORT.md): shared-hosting has no fine-grained
   per-collection key support at all, by design-as-built, not oversight.
 * "Create an offsite backup" (step 14) is skipped for the *shared-hosting*
   project in this test and demonstrated separately against a *standalone*

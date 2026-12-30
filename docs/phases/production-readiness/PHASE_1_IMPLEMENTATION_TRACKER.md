@@ -193,7 +193,7 @@ with no overlap in the hunks touched.
 
 ## Kernel-reviewer pass (per `.claude/rules/determinism.md` / CLAUDE.md's proactive-review policy)
 
-A dedicated review of the diff against `INVARIANTS.md`/`.claude/rules/determinism.md` found no I-04 or
+A dedicated review of the diff against `docs/architecture/invariants.md`/`.claude/rules/determinism.md` found no I-04 or
 I-11 violation (event construction and the snapshot+replay reconstruction path are both untouched — this
 change only alters fsync *cadence* and snapshot *publish* mechanics). It found two real correctness
 issues in the new code, both fixed:

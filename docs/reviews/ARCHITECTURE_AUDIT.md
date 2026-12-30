@@ -6,8 +6,8 @@
 **Scope:** Rust workspace (22 crates), `desktop/` (Tauri), `ui/` (Next.js — Studio + Cloud frontends)
 **Implementation status:** this document records the repository as of the audit.
 Steps M0, M1, M2 and M2.5 of §22 have since landed — see
-[`docs/phases/phase-M0-M2-platform-contracts.md`](docs/phases/phase-M0-M2-platform-contracts.md)
-and [`docs/architecture/ownership.md`](docs/architecture/ownership.md). M3 onward is not started;
+[`docs/phases/phase-M0-M2-platform-contracts.md`](../phases/phase-M0-M2-platform-contracts.md)
+and [`docs/architecture/ownership.md`](../architecture/ownership.md). M3 onward is not started;
 the duplications catalogued below still exist, by design, until their consumers migrate.
 
 ---
@@ -541,7 +541,7 @@ Plus a TS mirror: `ui/src/lib/telemetry.ts` (thin wrapper over command #2) and
 
 **Important caveat.** These four should **not** be collapsed into one type.
 `KernelEvent` is the determinism substrate — it is BLAKE3-chained, replayed, and
-version-locked by `COMPATIBILITY.md`. Adding telemetry fields to it would break the
+version-locked by `docs/architecture/platform-compatibility.md`. Adding telemetry fields to it would break the
 audit chain. The correct target is a **common envelope for #1, #2, #4** (observability
 and audit-of-control-plane), with `KernelEvent` explicitly excluded and left alone.
 
@@ -904,7 +904,7 @@ revisited only when its second implementation is actually being built.
 | R2 | **Project primary-key change.** `metadata` and TS key on `name`; daemon has a UUID `id`. Introducing `ProjectId` as the canonical key risks orphaning records | **Critical** | §9 table | Adapters resolve by `name` during a compatibility window; `id` backfilled by the existing `m001_project_registry` migration pattern |
 | R3 | **Manifest schema migration.** `m001_project_registry.rs` (390 LOC) already bridges TS→daemon. A second migration layered on a half-migrated fleet | **High** | `crates/valori-daemon/src/migration/` | One migration per release; never two in flight. Test against real legacy manifests. |
 | R4 | **Dual-path (standalone/cluster) divergence.** Every node change must land in both `server.rs` (83 routes) and `cluster_server.rs` (77 routes) | **High** | `CLAUDE.md` mandate; `tests/route_parity.rs`; Phase S12/S13 were both caused by missing one path | `route_parity.rs` already guards routes. Extend the same discipline to any new contract. |
-| R5 | **Wire-format compatibility.** Snapshot V6, event log V4, `KernelEvent` chain are version-locked by `COMPATIBILITY.md`. A domain-model refactor must not touch them | **Critical** | `COMPATIBILITY.md`, `INVARIANTS.md` | Firewall: `valori-domain` must **not** be a dependency of kernel/wire/storage. Enforced by the dep test (R9). |
+| R5 | **Wire-format compatibility.** Snapshot V6, event log V4, `KernelEvent` chain are version-locked by `docs/architecture/platform-compatibility.md`. A domain-model refactor must not touch them | **Critical** | `docs/architecture/platform-compatibility.md`, `docs/architecture/invariants.md` | Firewall: `valori-domain` must **not** be a dependency of kernel/wire/storage. Enforced by the dep test (R9). |
 | R6 | **`valori-kernel` `no_std`.** Non-negotiable invariant #7 | **Critical** | `CLAUDE.md`; `#![cfg_attr(not(feature="std"), no_std)]` | `valori-domain` is std-only and sits *beside*, never below, the kernel. Keep verifying `cargo build -p valori-kernel --target wasm32-unknown-unknown`. |
 | R7 | **Cloud is a separate repo.** Contracts defined here cannot be compile-verified against Cloud | **High** | Cloud control plane absent from this repo | Version the `ApiProject` contract explicitly; treat Cloud as an external consumer with a compat policy, not an in-tree crate |
 | R8 | **Supabase schema is not in this repo.** Column names/types unknown to this audit | **Medium** | No `.sql` file exists in the repo | Do not design `ApiProject` around assumed Supabase columns. Get the schema first. |

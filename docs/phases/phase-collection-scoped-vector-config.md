@@ -211,6 +211,6 @@ curl -X POST localhost:3000/v1/namespaces \
 | Python SDK: `create_collection(name, dimension=, metric=, index=)` | next |
 | UI: collection-creation dialog gains dim/metric/index; project-creation dialogs (local + Cloud) drop them once the contract is considered stable | next |
 | `CHANGELOG.md` / crate README updates | this repo, same session (see below) |
-| Decide and execute `valori_domain::Project.dim`/`.index` deprecation path per `COMPATIBILITY.md` (not modified this phase — additive only) | next |
+| Decide and execute `valori_domain::Project.dim`/`.index` deprecation path per `docs/architecture/platform-compatibility.md` (not modified this phase — additive only) | next |
 | Kernel-native per-namespace `BinaryQuantizationIndex` isolation (currently only the engine-level, `f32`, non-audited BQ is per-collection) | next |
 | `STATE_HASH_DOMAIN_VERSION` bump to bring collection config into the audited hash, if/when that guarantee is wanted | next |

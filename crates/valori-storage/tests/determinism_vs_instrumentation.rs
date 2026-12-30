@@ -27,7 +27,7 @@
 //!     timestamp by construction (see `event.rs`'s determinism guarantees).
 //!   - `hash_state_blake3()` of the `KernelState` recovered independently by
 //!     `recover_from_event_log()` from each run's own WAL — the project's
-//!     own deterministic state fingerprint (`INVARIANTS.md` I-09/I-10),
+//!     own deterministic state fingerprint (`docs/architecture/invariants.md` I-09/I-10),
 //!     computed via the one documented reconstruction path, snapshot+replay
 //!     (I-11), not by reaching into `EventCommitter`'s private live state.
 //!   - the raw snapshot-encoded bytes of that same recovered state —
@@ -143,7 +143,7 @@ fn run_workload(log_path: &std::path::Path) -> WorkloadOutcome {
     drop(committer); // release the WAL file handle before re-reading it
 
     // Recovered database state — the one documented reconstruction path
-    // (INVARIANTS.md I-11), independent of the committer's in-memory state.
+    // (docs/architecture/invariants.md I-11), independent of the committer's in-memory state.
     let (recovered, _journal, event_count) = recover_from_event_log(log_path).unwrap();
 
     let mut results = [SearchResult::default(); 3];

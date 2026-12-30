@@ -12,7 +12,7 @@ what to do with your findings.
 
 ## What you're reviewing for
 
-Read `.claude/rules/determinism.md` and `INVARIANTS.md` before reviewing anything — they are your
+Read `.claude/rules/determinism.md` and `docs/architecture/invariants.md` before reviewing anything — they are your
 checklist, not background reading. For the specific diff in front of you, check:
 
 - **Determinism**: any `f32`/`f64` in a kernel hot path (`crates/valori-kernel/src/math/`,
@@ -24,7 +24,7 @@ checklist, not background reading. For the specific diff in front of you, check:
   saturation on overflow — not silent wraparound.
 - **Ordering**: graph traversal, index construction, and any iteration whose order could differ between
   two logically-identical runs.
-- **Serialization / hashing**: does a changed type cross a crate boundary (`INVARIANTS.md` I-12) without
+- **Serialization / hashing**: does a changed type cross a crate boundary (`docs/architecture/invariants.md` I-12) without
   an explicit version field? Does a `SCHEMA_VERSION`/`KERNEL_ABI_VERSION` bump correctly reflect whether
   the wire format actually changed (I-15)? See `.claude/skills/migration/SKILL.md`.
 - **Replay**: does the change preserve the single valid reconstruction path — snapshot + event replay

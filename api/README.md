@@ -385,6 +385,6 @@ Phase API-1.
 | [`docs/api/api-inventory.md`](../docs/api/api-inventory.md) | Every externally reachable route, with method, domain, auth, scope, standalone/cluster support, request/response detail, status codes, idempotency, consistency and pagination behaviour |
 | [`docs/api/current-vs-target.md`](../docs/api/current-vs-target.md) | 52-row gap analysis: what the code does vs what the contract says, with severity |
 | [`docs/api/ui-parity.md`](../docs/api/ui-parity.md) | TypeScript / UI drift against the contract |
-| [`COMPATIBILITY.md`](../COMPATIBILITY.md) | Repo-wide compatibility policy (kernel ABI, snapshot format, event log, wire types, HTTP API) |
+| [Platform compatibility](../docs/architecture/platform-compatibility.md) | Repo-wide compatibility policy (kernel ABI, snapshot format, event log, wire types, HTTP API) |
 | [`docs/architecture/control-plane.md`](../docs/architecture/control-plane.md) | Who owns what: daemon vs node vs UI |
 | [`crates/valori-node/tests/route_parity.rs`](../crates/valori-node/tests/route_parity.rs) | Mechanically enforces standalone/cluster route-set parity |

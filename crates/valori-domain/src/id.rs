@@ -103,7 +103,7 @@ pub use valori_core::{CollectionId, ExecutionId, NamespaceId};
 ///   concern and is never implied by possession of an id.
 /// - **Not populated on legacy records.** Projects created before the id
 ///   existed are keyed by name; resolving those is the adapter's job, not this
-///   type's. See `ARCHITECTURE_AUDIT.md` §9 and migration risk R2.
+///   type's. See `docs/reviews/ARCHITECTURE_AUDIT.md` §9 and migration risk R2.
 ///
 /// # Consumers
 ///

@@ -2,7 +2,7 @@
 
 This document covers collection- and project-level authorization for Valori-Kernel's API keys, written
 as part of Phase 1 Work Package 2 ("Collection and Project Authorization"). See
-`PHASE_1_IMPLEMENTATION_TRACKER.md` for what changed, why, and the full verification record.
+[implementation tracker](phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md) for what changed, why, and the full verification record.
 
 **Before this work package**: `ApiKeyRecord.collection` was accepted at key creation, stored, and
 displayed by the list/create API — but nothing on the request path ever checked it. A key minted with a
@@ -109,7 +109,7 @@ fall back to; it must always name a collection in its permitted set.
   `/v1/timeline`, the raw WAL stream, crypto-shred/status, index rebuild, and shard routing. (`cluster_
   snapshot_restore`/`cluster_storage_restore` are already an unconditional `501`, so they needed no
   change.) The storage/snapshot-download group was found missing this gate during a later verification
-  pass — see `PHASE_1_IMPLEMENTATION_TRACKER.md`'s "WP2 follow-up" section for exactly what was missed
+  pass — see `docs/phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md`'s "WP2 follow-up" section for exactly what was missed
   and when it was fixed.
 - **Key creation itself** (`POST /v1/keys`, both routers) — `AuthContext::authorize_delegation(&requested_collections)`
   checks the CALLER's own scope before minting a new key: a restricted key may only delegate a non-empty
@@ -237,7 +237,7 @@ provisioner, not something Valori-Kernel's own code can check for itself.
    `get_operation_by_id`/`get_operation_execution`, and assertions-verification-by-id were not given
    `authorize_project_wide()` on the cluster router (the standalone equivalents all were, and the
    cluster snapshot/storage/proof/timeline surface was fixed in the WP2 follow-up pass — see
-   `PHASE_1_IMPLEMENTATION_TRACKER.md`). None of these leak collection-scoped data to an *unrestricted*
+   `docs/phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md`). None of these leak collection-scoped data to an *unrestricted*
    key (already Admin-gated); the gap is specifically a collection-scoped Admin key on the cluster path.
 4. **Cluster API keys remain per-node** (see "Cluster behavior") — durability within one node is fixed;
    cross-node replication is not.

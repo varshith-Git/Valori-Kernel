@@ -1318,3 +1318,5 @@ in-process store (last 256 receipts).
 The `op_hash` in every receipt is `BLAKE3(kind_discriminant ‖ bincode(inputs) ‖ bincode(policy))` —
 reproducible from the planning parameters alone, with no timestamps or data.
 Remaining write handlers (`memory_upsert`, `consolidate`, `contradict`, `ingest`) are deferred to A12.
+
+See [Architecture audit](../../docs/reviews/ARCHITECTURE_AUDIT.md) and [platform compatibility](../../docs/architecture/platform-compatibility.md).

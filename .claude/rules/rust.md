@@ -64,7 +64,7 @@ that's intentional, don't "fix" it.
 - `valori-node` is the async/tokio boundary; `valori-kernel` has none (`no_std`, synchronous state
   machine). Don't introduce `async fn` inside `valori-kernel`.
 - Wire/persisted types go through `valori-wire` (serde structs, versioned V2/V3/V4 event-log format) —
-  see `INVARIANTS.md` I-12: anything serialized to disk or sent over the network needs an explicit version
+  see `docs/architecture/invariants.md` I-12: anything serialized to disk or sent over the network needs an explicit version
   field or a versioned envelope, not implicit Rust-type evolution.
 
 ## Tests for semantic behavior changes

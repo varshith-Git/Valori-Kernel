@@ -6,6 +6,19 @@ what shipped, what was found along the way, and the validation evidence —
 so the history of *why* the codebase looks the way it does survives the
 people and sessions that built it.
 
+## Production readiness
+
+The single-VM review has a [final report](production-readiness/PHASE_1_FINAL_REPORT.md)
+and an [implementation tracker](production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md).
+The tracker includes the durability work for WP1. The other reports cover
+[authorization](production-readiness/WP2_IMPLEMENTATION_REPORT.md),
+[API contracts](production-readiness/WP3_IMPLEMENTATION_REPORT.md),
+[SDKs](production-readiness/WP4_IMPLEMENTATION_REPORT.md) and their
+[coverage matrix](production-readiness/WP4_SDK_COVERAGE_MATRIX.md),
+[recovery](production-readiness/WP5_IMPLEMENTATION_REPORT.md) and
+[release verification](production-readiness/WP7_IMPLEMENTATION_REPORT.md).
+WP6 had no separate report.
+
 ## Status
 
 | Phase | Report | Commit | Status |
@@ -205,7 +218,7 @@ people and sessions that built it.
 | A5 — `valori-planner`: Operation lifecycle and execution planning; `Operation` (content-addressed with `OperationHash`), `OperationInputs` (14 kinds, planning params only — no vectors/text), `PlannerFingerprint`, `PlanningContext`, `PlanningContextHash`, `ExecutionGraph` (DAG with Kahn topo sort + `GraphHash`), `ExecutionCache` (in-process `RwLock<HashMap>`), `ExecutionHandle` (tokio watch), `ExecutionRegistry`, `NoOpPlanner`, `IngestPlanner`, `plan_with_cache()` (2-layer: in-process → durable DB); 16 tests | [phase-A5-valori-planner.md](phase-A5-valori-planner.md) | `Node-scaleup` | ✅ done |
 | A4 — `valori-metadata`: control-plane persistence crate; `Project`, `IndexKind`, `CollectionRegistry` (elevated `NamespaceRegistry`), `ShardTopology`, `SnapshotCatalog`, `ExecutionRecord`, `ExecutionRetentionPolicy`, `PlannerCacheKey/Entry`; `MetadataDb` (redb v2, 5 typed tables); 13 tests | [phase-A4-valori-metadata.md](phase-A4-valori-metadata.md) | `Node-scaleup` | ✅ done |
 | A3 — `valori-state`: state lifecycle crate; `bootstrap.rs` (moves `recovery.rs` out of `valori-storage`), `manifest.rs` (`StateManifest`), `lifecycle.rs` (`StateLifecycle`), `shutdown.rs` (`shutdown_snapshot`), `StateError`; `valori-node` re-exports `valori_state::bootstrap as recovery` so zero call-site changes | [phase-A3-valori-state.md](phase-A3-valori-state.md) | `Node-scaleup` | ✅ done |
-| RFC-0 — Specification: `rfcs/0000-glossary.md` (16 canonical terms, each with Definition/Owner/Lifetime/Invariant), `INVARIANTS.md` (15 system invariants), `COMPATIBILITY.md` (version policy for KernelABI, snapshot format, event log, wire types, HTTP API, rolling upgrade); `rfcs/0001-operation-lifecycle.md`, `rfcs/0002-kernel-contract.md`, `rfcs/0003-receipt-spec.md`, `rfcs/0004-capability-model.md`, `rfcs/0005-crate-boundaries.md` | *(this commit)* | `Node-scaleup` | ✅ done |
+| RFC-0 — Specification: `rfcs/0000-glossary.md` (16 canonical terms, each with Definition/Owner/Lifetime/Invariant), `docs/architecture/invariants.md` (15 system invariants), `docs/architecture/platform-compatibility.md` (version policy for KernelABI, snapshot format, event log, wire types, HTTP API, rolling upgrade); `rfcs/0001-operation-lifecycle.md`, `rfcs/0002-kernel-contract.md`, `rfcs/0003-receipt-spec.md`, `rfcs/0004-capability-model.md`, `rfcs/0005-crate-boundaries.md` | *(this commit)* | `Node-scaleup` | ✅ done |
 | I8 — Document update with chunk-level BLAKE3 content diffing: `POST /v1/ingest/update` accepts a `document_node_id` + new text, diffs old vs new chunks by content hash, keeps unchanged chunks (no re-embed), soft-deletes removed chunks, embeds+inserts only new/changed chunks. Both standalone and cluster (shard-routed) paths. Python SDK updated. | [phase-I8-document-update.md](phase-I8-document-update.md) | `Node-scaleup` | ✅ done |
 | A13 — Planner migration: 8 standalone handlers (Snapshot, GraphRAG, MemorySearch, CommunityDetect, CommunitySearch, TreeBuild, TreeQuery, TreeHybrid) routed through `run_graph_inline`; 8 new `KernelCapability` default methods + `EngineKernelCapability` overrides; 5 new Task files; 6 new `TaskKind` variants; `Deserialize` added to `HybridHit`, `HybridResponse`, community/api types; 0 test failures | [phase-A13-planner-migration.md](phase-A13-planner-migration.md) | `Node-scaleup` | ✅ done |
 | A14 — Node audit bug fixes: P0: state_hash zeros (block_in_place real BLAKE3), snapshot shard-0-only (loop all shards + correct field name), /health behind auth (restructured middleware), P1: namespace truncation (u16→u32 before modulo), community_search shard routing (resolve ns→shard), community_detect error swallowed (.ok() → ?), decay sort inverted (score*factor → score/factor); 0 test failures | [phase-A14-node-audit-bugfixes.md](phase-A14-node-audit-bugfixes.md) | `Node-scaleup` | ✅ done |

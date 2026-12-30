@@ -12,8 +12,8 @@ pub const SCHEMA_VERSION: u32 = 8;   // V8: adds KernelState.namespace_configs (
 Always trust `SCHEMA_VERSION` in code over any doc's version table, including this repo's own root docs,
 until they're corrected.
 
-**Source of truth:** [`docs/SNAPSHOT_FORMAT.md`](../../docs/SNAPSHOT_FORMAT.md) for the wire format itself;
-[`INVARIANTS.md`](../../INVARIANTS.md) I-12 (every persisted/networked type needs an explicit version) and
+**Source of truth:** [`docs/SNAPSHOT_FORMAT.md`](../../../docs/SNAPSHOT_FORMAT.md) for the wire format itself;
+[Invariants](../../../docs/architecture/invariants.md) I-12 (every persisted/networked type needs an explicit version) and
 I-15 (`KernelABI` changes only on wire-format changes, not internal refactors) for the rules governing
 when a version bump is required at all.
 

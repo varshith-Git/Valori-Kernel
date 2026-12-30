@@ -109,7 +109,7 @@ Every public type mentioned in any RFC must have an entry here first.
 | **Definition** | The versioned interface of the Kernel: `semantic_version + event_schema_hash + state_schema_hash`. The ABI changes only when the wire format of `KernelEvent`s or the serialized `KernelState` changes in a backward-incompatible way. Internal refactors that do not change the wire format do not change the ABI. |
 | **Owner** | `valori-kernel` — defines and exports; `valori-planner` and receipt consumers — read for compatibility checks. |
 | **Lifetime** | Persisted in every `Receipt`. Consumers compare against the ABI version they were compiled against. |
-| **Invariant** | A `Receipt` is valid only for the `KernelABI` version under which it was produced. Replaying events from a `Receipt` against a different ABI version requires an explicit migration step declared in `COMPATIBILITY.md`. |
+| **Invariant** | A `Receipt` is valid only for the `KernelABI` version under which it was produced. Replaying events from a `Receipt` against a different ABI version requires an explicit migration step declared in `docs/architecture/platform-compatibility.md`. |
 
 ---
 

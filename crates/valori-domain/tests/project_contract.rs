@@ -2,7 +2,7 @@
 //! Contract for the canonical Project model and its API representation.
 //!
 //! The assertions about `ApiProject`'s JSON shape are a **wire contract**.
-//! Changing one is a breaking API change governed by `COMPATIBILITY.md`, not a
+//! Changing one is a breaking API change governed by `docs/architecture/platform-compatibility.md`, not a
 //! test to be updated.
 
 use std::str::FromStr;

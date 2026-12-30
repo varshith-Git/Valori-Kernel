@@ -74,3 +74,4 @@ in the contract automatically instead of drifting away from a hand-copied mirror
 in `valori-node/src/api.rs`. `scripts/verify-api-route-contract.py` and the
 byte-equality test in `crates/valori-node/tests/openapi_generated.rs` enforce it.
 
+See [Storage and replay invariants](../../docs/architecture/invariants.md).

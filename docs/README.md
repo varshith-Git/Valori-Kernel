@@ -122,10 +122,17 @@ No configuration needed. The UI proxies to the node server-side — nothing to e
 | Doc | What it covers |
 |---|---|
 | [architecture/](architecture/) | Cluster write-flow diagram and architecture notes |
-| [../architecture.md](../architecture.md) | The long-form architecture document |
+| [Architecture overview](architecture/overview.md) | Design decisions and system boundaries |
+| [Invariants](architecture/invariants.md) | Guarantees that changes must preserve |
+| [Platform compatibility](architecture/platform-compatibility.md) | Rules for versioned interfaces and data formats |
+| [Cluster compatibility](COMPATIBILITY.md) | Rolling upgrades and supported cluster versions |
+| [Performance](performance.md) | Index selection, memory use and capacity planning |
 
 ## Internal — phase design records
 
 > These are engineering design journals, not user documentation. Each file records what a phase set out to do, what landed, and what was deferred. You don't need to read these to use or deploy Valori.
 
-[phases/README.md](phases/README.md) — status table with links to all 64 phase docs.
+- [Phase reports](phases/README.md) list completed work and verification results.
+- [Production readiness](phases/production-readiness/PHASE_1_FINAL_REPORT.md) summarizes the single-VM deployment review.
+- [Architecture audit](reviews/ARCHITECTURE_AUDIT.md) records the August 2026 design review.
+- [Historical module reports](reviews/legacy-modules/) describe an earlier layout. Some crate names and paths have changed.

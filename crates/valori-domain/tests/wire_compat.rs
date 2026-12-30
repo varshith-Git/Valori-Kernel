@@ -3,7 +3,7 @@
 //!
 //! Every type in `valori-domain` appears in `project.json` on disk, in HTTP
 //! JSON, and in Cloud persistence. A change to any assertion in this file is a
-//! **compatibility break** governed by `COMPATIBILITY.md`, not a test that
+//! **compatibility break** governed by `docs/architecture/platform-compatibility.md`, not a test that
 //! needs updating.
 //!
 //! The most important property asserted here is *transparency*: each ID

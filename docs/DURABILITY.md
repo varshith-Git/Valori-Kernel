@@ -2,7 +2,7 @@
 
 This document states precisely what a successful write response means in Valori-Kernel, for each
 deployment mode and each failure class. It was written as part of Phase 1 Work Package 1
-("acknowledged-write durability") — see `PHASE_1_IMPLEMENTATION_TRACKER.md` for what changed and why.
+("acknowledged-write durability") — see [implementation tracker](phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md) for what changed and why.
 
 **Scope note:** this covers local durability (does an acknowledged write survive a crash on the host
 it was written to) only. Offsite disaster recovery (object-storage-backed restore to a different host)
@@ -51,7 +51,7 @@ opt-in it can be returned for an event still sitting in the write buffer. Concre
   var is actually set above 1 — under the default it would be a pure no-op write-lock acquisition every
   tick, so it isn't started.
 - This is **not** the same guarantee as group commit (ack-waits-for-flush) — see
-  `PHASE_1_IMPLEMENTATION_TRACKER.md` §1.2 for why that was not built in this work package.
+  `docs/phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md` §1.2 for why that was not built in this work package.
 - The node logs a loud `tracing::warn!` at startup if this is set above 1, specifically because it's the
   kind of setting that's easy to copy into a deployment without re-reading why it exists.
 
@@ -114,7 +114,7 @@ snapshot to the specific WAL chain-head it was taken at, so that compacting WAL 
 snapshot remains provably chain-of-custody-verifiable from genesis. This is a snapshot *format* change
 (new field, version bump, `tests/format.rs` update) and is out of scope for a durability-ack fix. In its
 absence, the system still fails safely: WAL compaction isn't implemented at all (a separate, named gap —
-see `PHASE_1_IMPLEMENTATION_TRACKER.md`'s Follow-ups), so there is no code path today that could produce
+see `docs/phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md`'s Follow-ups), so there is no code path today that could produce
 an unsupported snapshot/WAL-tail combination from a compacted log; `try_recover` either replays a
 complete event log from genesis, loads a snapshot with no event log present, or starts fresh — a
 corrupted or truncated WAL (per the existing, unmodified-by-this-work-package WAL-corruption detection in
@@ -137,6 +137,6 @@ concern.
 ## What this work package did not change
 
 - WAL/event-log compaction (unbounded local disk growth) — out of WP1's stated scope.
-- Group commit with deferred acknowledgement — deferred, see `PHASE_1_IMPLEMENTATION_TRACKER.md` §1.2.
+- Group commit with deferred acknowledgement — deferred, see `docs/phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md` §1.2.
 - Snapshot-to-chain-head binding — deferred, see above.
 - Anything on the cluster/Raft write path — already durable, confirmed unaffected.
