@@ -4,8 +4,8 @@ This document defines the compatibility policy for every versioned boundary
 in the Valori platform. It is the authoritative reference for upgrade,
 migration, and multi-version cluster decisions.
 
-Cross-reference: term definitions in [`rfcs/0000-glossary.md`](rfcs/0000-glossary.md),
-system invariants in [`INVARIANTS.md`](INVARIANTS.md).
+Cross-reference: term definitions in [`rfcs/0000-glossary.md`](../../rfcs/0000-glossary.md),
+system invariants in [Invariants](invariants.md).
 
 ---
 

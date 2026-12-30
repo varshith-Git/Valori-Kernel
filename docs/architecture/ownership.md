@@ -9,7 +9,7 @@ question that has to be settled first:
 > **Which layer owns this concept?**
 
 Ask it before adding a type, a table, an endpoint or a React prop. Most of the
-duplication catalogued in [`ARCHITECTURE_AUDIT.md`](../../ARCHITECTURE_AUDIT.md)
+duplication catalogued in [Architecture audit](../reviews/ARCHITECTURE_AUDIT.md)
 — four `Project`s, three embedding dispatchers, four event models — happened
 because that question had no written answer.
 

@@ -34,7 +34,7 @@ enforced mechanically by `cargo test -p valori-node --test route_parity`.
 - **`valori-consensus`** (redb, cluster mode) owns the Raft log + vote state, separate from `valori-metadata`.
 - Object storage (`VALORI_OBJECT_STORE_URL`) owns durable snapshot/WAL archival across node loss — see
   `docs/DR.md`.
-- Nothing owns "the" state except the reconstruction path in `INVARIANTS.md` I-11: snapshot + replay.
+- Nothing owns "the" state except the reconstruction path in `docs/architecture/invariants.md` I-11: snapshot + replay.
   Reading raw storage files any other way to synthesize state is prohibited.
 
 ## Trust boundaries

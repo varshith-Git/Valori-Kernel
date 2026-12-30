@@ -1,5 +1,7 @@
 # Valori cluster architecture
 
+[System overview](overview.md) · [Invariants](invariants.md) · [Platform compatibility](platform-compatibility.md)
+
 How a 3-node Valori cluster moves data, stays consistent, and onboards new
 nodes — and what each node stores. The full narrative lives in the phase
 reports ([docs/phases/](../phases/README.md)); this page is the picture.

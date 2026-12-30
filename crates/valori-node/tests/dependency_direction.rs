@@ -10,7 +10,7 @@
 //!
 //! `docs/architecture/layers.md` and `rfcs/0005-crate-boundaries.md` describe
 //! the allowed dependency directions in prose. Prose does not fail CI. The
-//! `ARCHITECTURE_AUDIT.md` (Stage 1) found that nothing in the repository
+//! `docs/reviews/ARCHITECTURE_AUDIT.md` (Stage 1) found that nothing in the repository
 //! prevented a reversed edge from shipping — `deny.toml` has no layer rule and
 //! `architecture.rs` only compares file paths.
 //!
@@ -27,7 +27,7 @@
 //!    storage, state, index, rag, verify) must not reach `valori-domain`, even
 //!    transitively. `valori-domain` is std-only platform vocabulary; letting it
 //!    into the snapshot/WAL/event-log crates would couple wire compatibility
-//!    (`COMPATIBILITY.md`) to product-level types.
+//!    (`docs/architecture/platform-compatibility.md`) to product-level types.
 //! 4. **No Cloud in OSS** — no crate in this workspace may depend on a
 //!    `valori-cloud-*` crate, and Cloud-only identity concepts may not be
 //!    *defined* in the OSS platform core.
@@ -80,7 +80,7 @@ const SEALED_CRATES: &[(&str, &[&str])] = &[
 /// Crates that must not reach `valori-domain`, transitively included.
 ///
 /// These are the crates that define or consume the on-disk and on-wire formats
-/// whose compatibility is frozen by `COMPATIBILITY.md`: snapshot V6, event log
+/// whose compatibility is frozen by `docs/architecture/platform-compatibility.md`: snapshot V6, event log
 /// V4, and the BLAKE3 audit chain. `valori-domain` carries product concepts
 /// (Project, Model, Runtime) that must never influence those bytes.
 ///
@@ -102,7 +102,7 @@ const DOMAIN_FIREWALL: &[&str] = &[
 /// A local Studio project has no organization, no user, no billing account and
 /// no hosted deployment. Defining these here would make the open-source kernel
 /// carry commercial vocabulary for zero open-source benefit (hard rule 8 of the
-/// platform brief; §10 and §17 of `ARCHITECTURE_AUDIT.md`).
+/// platform brief; §10 and §17 of `docs/reviews/ARCHITECTURE_AUDIT.md`).
 const CLOUD_ONLY_CONCEPTS: &[&str] = &[
     "OrganizationId",
     "UserId",
@@ -389,7 +389,7 @@ fn determinism_crates_cannot_reach_valori_domain() {
         violations.is_empty(),
         "a determinism-critical crate reached valori-domain. These crates own \
          the snapshot, WAL, event-log and audit-chain formats whose \
-         compatibility is frozen by COMPATIBILITY.md; product vocabulary must \
+         compatibility is frozen by docs/architecture/platform-compatibility.md; product vocabulary must \
          never influence those bytes:\n{}",
         violations.join("\n")
     );
@@ -465,7 +465,7 @@ fn cloud_only_concepts_are_not_defined_in_oss_platform_core() {
         "a Cloud-only identity concept is defined in the OSS platform core. \
          Organizations, users, billing accounts, subscriptions, deployments and \
          workers belong to the private Cloud control plane — a local Studio \
-         project has none of them (ARCHITECTURE_AUDIT.md §10, §17):\n{}",
+         project has none of them (docs/reviews/ARCHITECTURE_AUDIT.md §10, §17):\n{}",
         violations.join("\n")
     );
 }

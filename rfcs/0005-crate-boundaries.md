@@ -101,7 +101,7 @@ on `valori-node`. Violations are enforced by `cargo deny` rules.
 **Status:** Existing  
 **`no_std`:** No (serde + serde_json)  
 **Owns:** Shared serialization types used by `valori-node` ↔ Python SDK ↔ CLI: HTTP request/response structs, cluster wire types, snapshot metadata  
-**Semver policy:** Strict — see `COMPATIBILITY.md`.
+**Semver policy:** Strict — see `docs/architecture/platform-compatibility.md`.
 
 ---
 
@@ -116,7 +116,7 @@ on `valori-node`. Violations are enforced by `cargo deny` rules.
 - `ExecutionAnalytics` (optional time-series; resource usage per `OperationKind`)
 - `PlannerCache` (key: `OperationHash + PlannerFingerprint.hash + PlanningContextHash` → `ExecutionGraph`)
 - `SnapshotCatalog` (path, size, produced_at, format version, per-shard)
-- `CompatibilityMatrix` (runtime check against `COMPATIBILITY.md`)
+- `CompatibilityMatrix` (runtime check against `docs/architecture/platform-compatibility.md`)
 
 **Depends on:** `valori-core`, `valori-wire`  
 **Storage backend:** `redb` (embedded, same as Raft log)  

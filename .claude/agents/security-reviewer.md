@@ -16,7 +16,7 @@ don't report those as findings unless the diff specifically claims to address on
 
 - **Auth bypass**: any new code path that reads/writes kernel state without going through
   `VALORI_AUTH_TOKEN` verification where the rest of the router requires it.
-- **KernelEvent provenance** (`INVARIANTS.md` I-04): does anything outside `KernelState::apply_event_ns()`
+- **KernelEvent provenance** (`docs/architecture/invariants.md` I-04): does anything outside `KernelState::apply_event_ns()`
   construct a `KernelEvent` and write it to the audit log directly? That's a bypass of whatever integrity
   guarantee the BLAKE3 chain is supposed to provide.
 - **Dedup / audit ordering** (`AGENTS.md` invariant 1, I-14): is "dedup check → kernel apply → audit write"

@@ -4,7 +4,7 @@ These invariants are non-negotiable. Breaking any one of them compromises
 correctness, auditability, or determinism. Every PR that touches affected
 code paths must verify the relevant invariants are still satisfied.
 
-Cross-reference: term definitions live in [`rfcs/0000-glossary.md`](rfcs/0000-glossary.md).
+Cross-reference: term definitions live in [`rfcs/0000-glossary.md`](../../rfcs/0000-glossary.md).
 
 ---
 

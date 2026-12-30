@@ -465,7 +465,7 @@ and once after a real `PrometheusBuilder` recorder is installed — and asserts,
   deterministic state, which the brief explicitly warns against)
 - the BLAKE3 state hash (`hash_state_blake3`) of the `KernelState` **independently recovered** from each
   run's own WAL via `recover_from_event_log` — the project's own canonical reconstruction path
-  (`INVARIANTS.md` I-11), not a private field read off the committer
+  (`docs/architecture/invariants.md` I-11), not a private field read off the committer
 - the raw snapshot-encoded bytes (`encode_state`) of that same recovered state — a second, stronger,
   byte-for-byte check covering records, graph nodes/edges, and namespace state at once
 - `search_l2_ns()` results and their ordering

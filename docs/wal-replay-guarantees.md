@@ -275,4 +275,4 @@ See [Multi-Arch Determinism](./multi-arch-determinism.md) for automated CI proof
 
 - [Embedded Quickstart](./embedded-quickstart.md) - Get started on ARM Cortex-M
 - [Deterministic Proof Format](./deterministic-proof.md) - Export verification proofs
-- [Architecture](../architecture.md) - Deep dive into kernel design
+- [Architecture](architecture/overview.md) - Deep dive into kernel design

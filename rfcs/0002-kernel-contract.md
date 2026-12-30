@@ -124,7 +124,7 @@ pub struct KernelABI {
 `KERNEL_ABI_VERSION` is a static constant in `valori-kernel/src/lib.rs`.
 It is the value embedded in every `Receipt` produced while that kernel version is running.
 
-**Change policy:** see [`COMPATIBILITY.md`](../COMPATIBILITY.md) — KernelABI.
+**Change policy:** see [Platform compatibility](../docs/architecture/platform-compatibility.md) — KernelABI.
 
 ---
 
@@ -172,7 +172,7 @@ applied to the namespace dimension.
 
 ## 8. The no_std boundary
 
-`valori-kernel` is `no_std` (invariant I-15 from `INVARIANTS.md`). This is structural,
+`valori-kernel` is `no_std` (invariant I-15 from `docs/architecture/invariants.md`). This is structural,
 not optional:
 
 - `use std::` is prohibited in any file under `crates/valori-kernel/src/`.

@@ -6,6 +6,9 @@
 
 set -e
 
+# Resolve workspace paths from this script, regardless of the caller’s directory.
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
+
 echo "=========================================================="
 echo " Starting Local 3-Node Valori Cluster (No Docker)"
 echo "=========================================================="

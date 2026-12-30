@@ -3,7 +3,7 @@
 //!
 //! # The problem this solves
 //!
-//! `ARCHITECTURE_AUDIT.md` §9 found four representations of "a project", with
+//! `docs/reviews/ARCHITECTURE_AUDIT.md` §9 found four representations of "a project", with
 //! three primary-key strategies, three time encodings, three type systems and
 //! three different names for "how many replicas":
 //!
@@ -613,7 +613,7 @@ impl LocalProject {
 ///
 /// # Guarantees
 ///
-/// - Field names are `snake_case` and stable; see `COMPATIBILITY.md`.
+/// - Field names are `snake_case` and stable; see `docs/architecture/platform-compatibility.md`.
 /// - `created_at` / `last_opened_at` are **unix seconds**, not ISO strings.
 ///   The legacy TypeScript manifest stores ISO; that is a property of that
 ///   persistence format, not of this API, and its adapter converts.
@@ -622,7 +622,7 @@ impl LocalProject {
 /// # Not guaranteed
 ///
 /// - **Not additive-only forever.** Removing or retyping a field is a breaking
-///   change and requires a version bump under `COMPATIBILITY.md`.
+///   change and requires a version bump under `docs/architecture/platform-compatibility.md`.
 /// - **Not yet the generated TypeScript source.** Code generation is step M5;
 ///   until then the TS interface is written by hand to match this struct.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

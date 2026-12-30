@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Repository layout
+
+- Moved developer launchers to `scripts/` and the two test Compose files to `deploy/compose/`. See [contributor setup](CONTRIBUTING.md#quickstart--automated-setup) for their new paths.
+- Grouped the [production readiness reports](docs/phases/README.md#production-readiness) and [historical module reviews](docs/reviews/legacy-modules/) under `docs/`. The [documentation index](docs/README.md#internals) links to the architecture, compatibility and performance guides.
+
 ### Monitoring — dashboard design refinement (Phase 4.5)
 
 - **Fixed**: a Grafana coloring bug where a cluster-only metric's "not applicable in standalone mode"
@@ -86,7 +91,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   on the WAL.
 - **Added**: `docs/DURABILITY.md` documents exactly what an acknowledged write guarantees, per
   deployment mode and failure class.
-- See `PHASE_1_IMPLEMENTATION_TRACKER.md` for full scope, rationale, and deferred follow-ups (group
+- See `docs/phases/production-readiness/PHASE_1_IMPLEMENTATION_TRACKER.md` for full scope, rationale, and deferred follow-ups (group
   commit with deferred ack, snapshot-to-WAL-chain-head binding).
 
 ### Collection and project authorization (Phase 1 WP2)
@@ -147,7 +152,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Fixed**: `terraform/aws/main.tf`'s IAM module block used an argument
   (`attach_policies_as_iam_policy_arns`) that does not exist in the pinned module version, so
   `terraform validate`/`plan` failed outright; corrected to `role_policy_arns`.
-- See `WP7_IMPLEMENTATION_REPORT.md` and `PHASE_1_FINAL_REPORT.md` for the full verification matrix,
+- See `docs/phases/production-readiness/WP7_IMPLEMENTATION_REPORT.md` and `docs/phases/production-readiness/PHASE_1_FINAL_REPORT.md` for the full verification matrix,
   named limitations, and the GO/NO-GO recommendation.
 
 ### CI
@@ -2410,7 +2415,7 @@ for the full validation record.
 
 ### Added (Phase M0–M2 — Platform contracts — 2026-08-08)
 
-Implements Stage 2 (steps M0–M2) of [`ARCHITECTURE_AUDIT.md`](ARCHITECTURE_AUDIT.md). **No existing behaviour, file format or wire format changed** — every addition is additive and no duplicate implementation was removed (that is step M3, deliberately not executed).
+Implements Stage 2 (steps M0–M2) of [Architecture audit](docs/reviews/ARCHITECTURE_AUDIT.md). **No existing behaviour, file format or wire format changed** — every addition is additive and no duplicate implementation was removed (that is step M3, deliberately not executed).
 
 - **`crates/valori-node/tests/dependency_direction.rs`** — architecture tripwire that makes the crate dependency graph mechanically enforceable. Parses every `crates/*/Cargo.toml` (shipped deps only; dev-deps excluded with a documented reason) and asserts: the graph is acyclic; `valori-core`/`valori-kernel`/`valori-domain` depend only on their allowlists; the determinism-critical crates (kernel, wire, storage, state, index, rag, verify) cannot reach `valori-domain` even transitively; no crate depends on `valori-cloud-*`; and Cloud-only identity concepts (`OrganizationId`, `UserId`, `BillingAccountId`, `SubscriptionId`, `DeploymentId`, `WorkerId`) are not *defined* in the OSS platform core. Runs in the existing CI `cargo test -p valori-kernel -p valori-node` job.
 - **`crates/valori-domain`** (new crate; `valori-core` is its only workspace dependency) — cross-boundary platform vocabulary, std-only, sealed and firewalled from the kernel.
@@ -2421,7 +2426,7 @@ Implements Stage 2 (steps M0–M2) of [`ARCHITECTURE_AUDIT.md`](ARCHITECTURE_AUD
 - **`crates/valori-daemon/src/domain_adapter.rs`** — `manifest_to_domain` / `manifest_from_domain` between `ProjectManifest` and the domain model. Intentionally not a `From` impl: `manifest_from_domain` mutates an existing manifest so `workspace`, `restart_policy`, `embedding`, `storage` and cluster port allocations cannot be silently defaulted away. Rejects malformed ids, unknown index kinds and shard counts above 255 rather than coercing them.
 - **`crates/valori-metadata/src/domain_adapter.rs`** — `record_to_domain(record, id)` / `record_from_domain` between the redb control-plane record and the domain model. Requires the caller to supply the `ProjectId` because the record has none — making the `name → id` gap explicit instead of minting a fresh identity on every read. `mode` is recomputed from topology, so it can no longer contradict `node_count`.
 - **`docs/architecture/ownership.md`** — the architecture constitution: concept→owner registry (OSS vs private Cloud, persistence/API/UI per concept), admission rules for `valori-domain`, the domain≠persistence≠API≠UI separation, the identity rule, the single-execution-engine rule (`PipelineEngine`/`WorkflowEngine`/`JobEngine`/`TaskEngine` forbidden by name — extend `OperationKind`/`TaskKind` instead), the three-runtimes table (process / AI-model / hosted inference stay separately named), the split-provider-trait direction for M4, and the deferred extension points.
-- **`ARCHITECTURE_AUDIT.md`** — Stage 1 audit: current crate/desktop/Next.js architecture, duplicate concepts, the four divergent `Project` implementations, ID inventory, event models, API contract situation, capability-system scope, OSS/private boundary, missing abstractions, migration risks and the recommended target architecture and sequence.
+- **`docs/reviews/ARCHITECTURE_AUDIT.md`** — Stage 1 audit: current crate/desktop/Next.js architecture, duplicate concepts, the four divergent `Project` implementations, ID inventory, event models, API contract situation, capability-system scope, OSS/private boundary, missing abstractions, migration risks and the recommended target architecture and sequence.
 - **Tests** — 50 new: 6 dependency-direction, 14 ID wire-compat, 16 `Project`/`ApiProject` contract, 8 daemon adapter, 6 metadata adapter.
 - **Phase M2.1 — review repairs.** Post-M2 review (`docs/reviews/m2-project-review.md`) found and fixed seven defects before any consumer migration:
   - **F1 (critical)** — `#[serde(transparent)]` bypassed every validated newtype's constructor, so `serde_json::from_str::<ProjectName>("\"../../etc/passwd\"")` succeeded while `ProjectName::parse` correctly failed. New `crates/valori-domain/src/validate.rs` routes `Deserialize` through the canonical `parse()` for `ProjectName`, `ModelId` and `SnapshotId`; validation is defined once and cannot drift. `Serialize` is untouched, so emitted JSON is byte-identical. `ProjectId`/`SessionId`/`InstallationId` (via `Uuid`) and `ProjectTopology` (via `NonZeroU8`) were already safe, and tests now assert that rather than assuming it.
@@ -2977,11 +2982,11 @@ Implements Stage 2 (steps M0–M2) of [`ARCHITECTURE_AUDIT.md`](ARCHITECTURE_AUD
     KernelABI, Receipt, KernelSnapshot, ExecutionSnapshot, KnowledgeGraph,
     KernelState, ClusterState, PlannerFingerprint, PlanningContextHash,
     Collection, Shard) each with Definition, Owner, Lifetime, and Invariant.
-  - `INVARIANTS.md` — 15 numbered system invariants (I-01 through I-15)
+  - `docs/architecture/invariants.md` — 15 numbered system invariants (I-01 through I-15)
     covering immutability, content-addressing, determinism, apply protocol,
     task isolation, effect routing, shard atomicity, receipt assembly order,
     and `no_std` boundary. Each tagged with the crates it governs.
-  - `COMPATIBILITY.md` — version policy for KernelABI, snapshot format (V5/V6),
+  - `docs/architecture/platform-compatibility.md` — version policy for KernelABI, snapshot format (V5/V6),
     event log format (v2/v3), PlannerFingerprint, wire types, HTTP API, and
     rolling upgrade (two consecutive minor versions allowed simultaneously).
   - `rfcs/0001-operation-lifecycle.md` — Operation, PlanningContext,

@@ -43,7 +43,7 @@ before adding any endpoint.
 
 ## Critical invariants
 
-The authoritative list is [`INVARIANTS.md`](INVARIANTS.md) — 15 numbered, code-referenced invariants.
+The authoritative list is [Invariants](docs/architecture/invariants.md) — 15 numbered, code-referenced invariants.
 The single highest-impact one for day-to-day work: **only `KernelState::apply_event_ns()` may construct a
 `KernelEvent`** (I-04) — everything else (dedup, audit ordering, replay-is-the-only-reconstruction-path,
 `no_std`) follows from `.claude/rules/determinism.md`'s checklist. Read that file — not this paragraph —
@@ -52,7 +52,7 @@ before touching `valori-kernel`, WAL, snapshots, or hashing.
 ## How to work in this repository
 
 1. Inspect the actual implementation first — this repo has extensive, current docs (`docs/`,
-   `INVARIANTS.md`, `docs/architecture/layers.md`); check them before assuming.
+   `docs/architecture/invariants.md`, `docs/architecture/layers.md`); check them before assuming.
 2. Identify which invariants govern the code you're touching (`.claude/rules/determinism.md`'s table maps
    "what you're touching" → "what to re-read" → "what to run").
 3. Make the smallest coherent change — see the Behavioral Guidelines imported above (Simplicity First,

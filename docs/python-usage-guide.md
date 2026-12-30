@@ -340,7 +340,7 @@ vector_store.delete(ref_doc_id)
 
 - [LangChain Example](../examples/langchain_example.py) - Complete RAG demo
 - [LlamaIndex Example](../examples/llamaindex_example.py) - Chat engine demo
-- [Valori Architecture](../architecture.md) - How it works
+- [Valori Architecture](architecture/overview.md) - How it works
 - [WAL Guarantees](../docs/wal-replay-guarantees.md) - Crash recovery
 
 ---

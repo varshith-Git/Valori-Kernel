@@ -257,7 +257,7 @@ is reused). The `graph_hash` is the same as the cached graph's.
 
 | # | Invariant |
 |---|---|
-| I-01 | An `Operation` is never mutated after creation (INVARIANTS.md I-01). |
+| I-01 | An `Operation` is never mutated after creation (docs/architecture/invariants.md I-01). |
 | I-02 | `OperationHash` is computed from `kind ‖ inputs ‖ policy` only (I-02). |
 | I-03 | The Planner produces the same `ExecutionGraph` for the same triple (I-03). |
 | I-13 | A Task is not marked complete until all `Durable` Effects are acknowledged (I-13). |

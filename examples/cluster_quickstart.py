@@ -19,9 +19,9 @@ Prerequisites
 ─────────────
 Start a cluster first:
 
-    docker compose up -d --build        # nodes on host ports 3001/3002/3003
+    docker compose -f docker-compose.cluster.yml up -d        # nodes on host ports 3001/3002/3003
     # or
-    ./start-local-cluster.sh
+    ./scripts/start-local-cluster.sh
 
 Then run:
 

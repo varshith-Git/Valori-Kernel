@@ -7,13 +7,13 @@ Runnable examples for Valori. Most assume the Python SDK is installed
 
 | Example | What it shows |
 |---|---|
-| [cluster_quickstart.py](cluster_quickstart.py) | **Part 1** — Drive a 3-node Raft cluster: write to any node, search locally on every node, prove all replicas share one BLAKE3 state hash. **Part 2** — Multi-tenancy: create named collections, insert into scoped namespaces, confirm isolation, drop a collection. Start a cluster first with `docker compose up -d` or `./start-local-cluster.sh`. |
+| [cluster_quickstart.py](cluster_quickstart.py) | **Part 1** — Drive a 3-node Raft cluster: write to any node, search locally on every node, prove all replicas share one BLAKE3 state hash. **Part 2** — Multi-tenancy: create named collections, insert into scoped namespaces, confirm isolation, drop a collection. Start a cluster first with `docker compose -f docker-compose.cluster.yml up -d` or `./scripts/start-local-cluster.sh`. |
 
 ### Running the cluster quickstart
 
 ```bash
 # 1. Start a 3-node cluster
-docker compose up -d --build
+docker compose -f docker-compose.cluster.yml up -d
 
 # 2. Wait a few seconds for leader election, then run the demo
 python examples/cluster_quickstart.py

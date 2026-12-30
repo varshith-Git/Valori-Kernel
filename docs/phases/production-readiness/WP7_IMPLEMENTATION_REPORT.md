@@ -1,8 +1,8 @@
 # WP7 — Production Verification and Release Readiness — Implementation Report
 
 Full narrative detail per section below. The executive summary and GO/NO-GO recommendation are in
-`PHASE_1_FINAL_REPORT.md`. This report assumes WP1–WP5's own reports (`WP1`–`WP5_IMPLEMENTATION_REPORT.md`,
-`PHASE_1_IMPLEMENTATION_TRACKER.md`) as background and does not restate them.
+[the final report](PHASE_1_FINAL_REPORT.md). The [tracker](PHASE_1_IMPLEMENTATION_TRACKER.md)
+covers WP1. See the [index](../README.md#production-readiness) for the WP2–WP5 reports.
 
 ## 1. Work Package Completion Audit
 

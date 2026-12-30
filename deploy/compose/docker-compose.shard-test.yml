@@ -1,7 +1,8 @@
+# From the repository root, run docker compose -f deploy/compose/docker-compose.shard-test.yml up -d --build
 services:
   node-1:
     build:
-      context: .
+      context: ../..
       dockerfile: Dockerfile
     container_name: valori-shard-test-1
     ports:
@@ -30,7 +31,7 @@ services:
       retries: 5
   node-2:
     build:
-      context: .
+      context: ../..
       dockerfile: Dockerfile
     container_name: valori-shard-test-2
     ports:
@@ -61,7 +62,7 @@ services:
       retries: 5
   node-3:
     build:
-      context: .
+      context: ../..
       dockerfile: Dockerfile
     container_name: valori-shard-test-3
     ports:

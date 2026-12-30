@@ -12,7 +12,7 @@
 //!
 //! The control-plane record has **no id**. It is keyed on `name`, as is the
 //! legacy TypeScript manifest, while the daemon's `project.json` carries a UUID
-//! (`ARCHITECTURE_AUDIT.md` §9, migration risk R2).
+//! (`docs/reviews/ARCHITECTURE_AUDIT.md` §9, migration risk R2).
 //!
 //! Rather than invent an id — which would mint a *different* identity every
 //! time the same project was read, silently breaking any future local↔cloud

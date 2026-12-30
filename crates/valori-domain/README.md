@@ -55,7 +55,7 @@ Two rules, both mechanically enforced by
    `valori-kernel`, `valori-wire`, `valori-storage`, `valori-state`,
    `valori-index`, `valori-rag`, `valori-verify`. Those crates own the snapshot
    V6, event-log V4 and BLAKE3 audit-chain formats frozen by
-   `COMPATIBILITY.md`; product vocabulary must never influence those bytes.
+   `docs/architecture/platform-compatibility.md`; product vocabulary must never influence those bytes.
 
 ## Wire compatibility
 
@@ -66,7 +66,7 @@ changing a single byte of any existing `project.json`, HTTP response or Cloud
 row.
 
 `tests/wire_compat.rs` pins that shape. A failure there is a compatibility
-break governed by `COMPATIBILITY.md`, not a test that needs updating.
+break governed by `docs/architecture/platform-compatibility.md`, not a test that needs updating.
 
 ```bash
 cargo test -p valori-domain

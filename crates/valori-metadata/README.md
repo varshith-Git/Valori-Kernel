@@ -59,3 +59,5 @@ valori-wire  ──┴──► valori-metadata   ← this crate
   rejects a conflicting redefinition rather than overwriting it.
 - `PlannerCache` lookup key is always the full triple `(OperationHash, PlannerFingerprintHash, PlanningContextHash)` — a partial match is a miss.
 - `SnapshotCatalog::prunable(keep)` returns the records to delete, ordered oldest-first.
+
+See [Architecture audit](../../docs/reviews/ARCHITECTURE_AUDIT.md) for the original project mapping.

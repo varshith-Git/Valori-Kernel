@@ -50,9 +50,9 @@ Default ports: API `51000, 51001, …`; Raft `51100, 51101, …` (API base + 100
 ### 2. Docker Compose (3-node, closest to production)
 
 ```bash
-docker compose up -d --build      # or: make cluster
-docker compose ps                 # wait for all 3 healthy (~30s)
-make cluster-down                 # tear down + wipe volumes
+docker compose -f docker-compose.cluster.yml up -d
+docker compose -f docker-compose.cluster.yml ps  # wait for three healthy nodes
+docker compose -f docker-compose.cluster.yml down  # stop the cluster and keep its volumes
 ```
 
 Nodes are published on host ports `3001`, `3002`, `3003`. From your laptop:
@@ -84,7 +84,7 @@ VALORI_RAFT_LOG_PATH=/data/raft.redb \
 # Nodes 2 and 3 — identical, but VALORI_NODE_ID=2/3 and NO VALORI_CLUSTER_INIT
 ```
 
-`start-local-cluster.sh` runs this layout for 3 nodes locally without Docker.
+`scripts/start-local-cluster.sh` runs this layout for 3 nodes locally without Docker.
 
 ## Environment reference
 

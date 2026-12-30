@@ -1,6 +1,6 @@
 # Valori — Architecture Guide
 
-This document explains **why** Valori is structured the way it is. For the complete API surface, env vars, and SDK reference, see [CLAUDE.md](CLAUDE.md). For per-feature history, see [docs/phases/README.md](docs/phases/README.md).
+This document explains **why** Valori is structured the way it is. For the complete API surface, env vars, and SDK reference, see [CLAUDE.md](../../CLAUDE.md). For per-feature history, see [docs/phases/README.md](../phases/README.md).
 
 ---
 
@@ -185,12 +185,12 @@ These must never be broken. Each has a test that enforces it:
 
 ## Further Reading
 
-- [PERFORMANCE.md](PERFORMANCE.md) — index types, memory model, capacity planning
-- [SECURITY.md](SECURITY.md) — crypto primitives, threat model, vulnerability reporting
-- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) — detailed in-scope / out-of-scope threat analysis
-- [docs/CAPACITY.md](docs/CAPACITY.md) — vectors/GB by dimension, WAL growth, S3 cost
-- [docs/DR.md](docs/DR.md) — snapshot backup and cross-region recovery runbook
-- [docs/CLUSTER.md](docs/CLUSTER.md) — cluster operations and setup wizard
-- [docs/phases/README.md](docs/phases/README.md) — full phase history
-- [rfcs/](rfcs/) — design RFCs for planner, effect system, and crate boundaries
-- [INVARIANTS.md](INVARIANTS.md) — machine-checkable invariant list
+- [Performance](../performance.md) — index types, memory model, capacity planning
+- [SECURITY.md](../../SECURITY.md) — crypto primitives, threat model, vulnerability reporting
+- [docs/THREAT_MODEL.md](../THREAT_MODEL.md) — detailed in-scope / out-of-scope threat analysis
+- [docs/CAPACITY.md](../CAPACITY.md) — vectors/GB by dimension, WAL growth, S3 cost
+- [docs/DR.md](../DR.md) — snapshot backup and cross-region recovery runbook
+- [docs/CLUSTER.md](../CLUSTER.md) — cluster operations and setup wizard
+- [docs/phases/README.md](../phases/README.md) — full phase history
+- [rfcs/](../../rfcs/) — design RFCs for planner, effect system, and crate boundaries
+- [Invariants](invariants.md) — machine-checkable invariant list

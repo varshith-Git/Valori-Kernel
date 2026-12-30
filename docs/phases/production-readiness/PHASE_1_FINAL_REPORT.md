@@ -1,8 +1,8 @@
 # Phase 1 — Final Report: Valori Production Verification and Release Readiness
 
 Covers Work Packages 1 through 7 (Phase 1's full scope as actually executed — WP6 was never run as its
-own package; see below). Full detail per package: `WP1`–`WP5_IMPLEMENTATION_REPORT.md`,
-`WP7_IMPLEMENTATION_REPORT.md`, `PHASE_1_IMPLEMENTATION_TRACKER.md`. This file is the one-page answer: what
+own package; see below). See the [tracker](PHASE_1_IMPLEMENTATION_TRACKER.md) for WP1 and
+the [report index](../README.md#production-readiness) for WP2–WP5 and WP7. This file is the one-page answer: what
 shipped, what's real, what's missing, and whether to deploy.
 
 ## What Phase 1 actually covered

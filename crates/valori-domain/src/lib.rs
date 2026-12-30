@@ -34,7 +34,7 @@
 //! Nothing in the determinism-critical path — kernel, wire, storage, state,
 //! index, rag, verify — may reach this crate, even transitively. Those crates
 //! own the snapshot V6, event-log V4 and BLAKE3 audit-chain formats frozen by
-//! `COMPATIBILITY.md`, and product vocabulary must never influence those bytes.
+//! `docs/architecture/platform-compatibility.md`, and product vocabulary must never influence those bytes.
 //! The rule is enforced by `crates/valori-node/tests/dependency_direction.rs`.
 //!
 //! ## What is not here, and why
@@ -66,7 +66,7 @@
 //!   lets these types replace today's raw `String` fields without a format
 //!   change or a migration.
 //! - Changing a representation is a breaking change governed by
-//!   `COMPATIBILITY.md`, not an implementation detail.
+//!   `docs/architecture/platform-compatibility.md`, not an implementation detail.
 //! - Round-trip and wire-shape tests in `tests/` are the guard. Treat a failure
 //!   there as a compatibility break, not a broken test.
 //!

@@ -18,7 +18,7 @@ assumption.
 
 ## Never do this
 
-- **Never construct a `KernelEvent` outside `KernelState::apply_event_ns()`** (`INVARIANTS.md` I-04). Any
+- **Never construct a `KernelEvent` outside `KernelState::apply_event_ns()`** (`docs/architecture/invariants.md` I-04). Any
   code path that writes to the audit log without going through the kernel apply path is both a
   determinism bug and a security bug — it bypasses whatever integrity guarantee the BLAKE3 chain provides.
 - **Never write an audit entry for a rejected or duplicate event** (`AGENTS.md` invariant 1: dedup check →
