@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Repository layout
 
+- Moved developer launchers to `scripts/` and the two test Compose files to `deploy/compose/`. See [contributor setup](CONTRIBUTING.md#quickstart--automated-setup) for their new paths.
 - Grouped the [production readiness reports](docs/phases/README.md#production-readiness) and [historical module reviews](docs/reviews/legacy-modules/) under `docs/`. The [documentation index](docs/README.md#internals) links to the architecture, compatibility and performance guides.
 
 ### Monitoring — dashboard design refinement (Phase 4.5)

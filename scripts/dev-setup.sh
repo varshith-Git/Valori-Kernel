@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Valori development environment setup
-# Run once after cloning: bash dev-setup.sh
+# Run once after cloning: bash scripts/dev-setup.sh
 set -euo pipefail
+
+# Resolve workspace paths from this script, regardless of the caller’s directory.
+cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 # ── colours ──────────────────────────────────────────────────────────────────
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; BLUE='\033[0;34m'; NC='\033[0m'

@@ -7,12 +7,17 @@ This guide gets you from a fresh clone to a running node in under 10 minutes.
 Run this once after cloning. It installs Rust, the wasm32 target, Python SDK, and UI dependencies, then builds the workspace:
 
 ```bash
-bash dev-setup.sh
+bash scripts/dev-setup.sh
 ```
 
 Works on macOS and Linux. If you prefer to install things manually, follow the steps below.
 
 ---
+
+The setup and [local cluster script](scripts/start-local-cluster.sh) run from the workspace root even when launched from another directory.
+For Docker tests, use the [integration configuration](deploy/compose/docker-compose.test.yml)
+or the [three-node sharding configuration](deploy/compose/docker-compose.shard-test.yml).
+The [Docker integration test](tests/integration/test_docker.py) lists the commands for the first configuration.
 
 ## Prerequisites
 

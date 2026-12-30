@@ -55,7 +55,7 @@ No configuration needed. The UI proxies to the node server-side — nothing to e
 
 ### "I'm contributing to the codebase"
 1. [`CONTRIBUTING.md`](../CONTRIBUTING.md) — setup, conventions, PR checklist
-2. `bash dev-setup.sh` — one-script dev environment
+2. `bash scripts/dev-setup.sh` — one-script dev environment
 3. [core-concepts.md](core-concepts.md) — invariants and architecture before touching kernel code
 4. [phases/README.md](phases/README.md) — design history (what was built and why)
 

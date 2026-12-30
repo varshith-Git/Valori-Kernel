@@ -8,16 +8,16 @@
 #
 # Usage:
 #   docker build -t valori-node:test .
-#   docker compose -f docker-compose.test.yml up -d
+#   docker compose -f deploy/compose/docker-compose.test.yml up -d
 #   python3 tests/integration/test_docker.py
-#   docker compose -f docker-compose.test.yml down -v
+#   docker compose -f deploy/compose/docker-compose.test.yml down -v
 
 services:
   # ── Node 1: BQ index ────────────────────────────────────────────────────────
   valori-bq:
     image: valori-node:test
     build:
-      context: .
+      context: ../..
       dockerfile: Dockerfile
     container_name: valori-bq
     ports:

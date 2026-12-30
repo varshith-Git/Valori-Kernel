@@ -4,7 +4,7 @@ Docker integration tests for Valori — BQ index, Auto-tier, and Standalone shar
 
 Prerequisites:
     docker build -t valori-node:test .
-    docker compose -f docker-compose.test.yml up -d
+    docker compose -f deploy/compose/docker-compose.test.yml up -d
     python3 tests/integration/test_docker.py
 
 Exit code 0 = all tests passed.
