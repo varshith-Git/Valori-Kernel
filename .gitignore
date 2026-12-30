@@ -58,6 +58,11 @@ Thumbs.db
 *.log
 demo_db/
 
+# Local SDK generator, profiles and benchmark state
+/.sdk-toolchain/
+/profile.json.gz
+/benchmarks/tmp-valori-http-events.namespaces.json
+
 # Caches
 .npm-cache/
 .pytest_cache/
